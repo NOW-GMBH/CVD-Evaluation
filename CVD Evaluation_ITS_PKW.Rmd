@@ -1,0 +1,2752 @@
+---
+title: "ITS_CVD Evaluation"
+date: "2026-01-13"
+output: 
+  html_document:
+    toc: true
+    toc_depth: 3    
+    toc_float: true
+    number_sections: true
+---
+
+```{r}
+# Libraries installieren
+
+library(tidyverse)
+library(ggplot2)
+library(lubridate)
+library(broom)
+library(stringr)
+library(stargazer)
+library(lfe)
+library(stargazer)
+library(gridExtra)
+library(lmtest)
+library(sandwich)
+library(forecast)
+library(fixest)
+```
+```{r}
+library(readr)
+
+# Vektor mit allen Spaltennamen erstellen
+spalten_namen <- c(
+  "datenstand",
+  "fahrzeugart",
+  "code_zur_fahrzeugklasse",
+  "code_zur_aufbauart",
+  "code_zur_haltergruppe",
+  "code_zur_kraftstoffart",
+  "marke",
+  "modellreihe",
+  "handelsname",
+  "anzahl"
+)
+
+nzl <- read_csv(
+  "C:/Users/SamuelPeter/OneDrive - now-gmbh.de/Dokumente/Evaluation CVD/nzl_1601 - 2605_nur Pkw_ohne 888 – Kopie.csv",
+  col_names = spalten_namen,
+  locale = locale(encoding = "Latin1"),
+                  skip = 1)
+```
+
+
+
+# 1. Manipulation & Bereinigung Datenset
+
+## 1.1 Variablen benennen und Datei einlesen
+
+```{r}
+
+# Vektor mit allen Spaltennamen erstellen
+spalten_namen <- c(
+  "fahrzeugklasse",
+  "anzahl",
+  "code_zur_fahrzeugart",
+  "code_zur_haltergruppe",
+  "code_zur_kraftstoffart",
+  "monat_jahr",
+  "haltergruppe",
+  "Haltergruppe_detailliert",
+  "modellreihe",
+  "text_zur_fahrzeugklasse",
+  "typschluesselnummer",
+  "herstellerschluesselnummer",
+  "bundesland"
+)
+
+
+#Datei einlesen
+kba_daten <- read_csv("C:/Users/SamuelPeter/now-gmbh.de/NOW-Team-EM - Dokumente/💻📈 CVD-Monitoring/5_Evaluation SaubFahrzeugBeschG/Frage 2 Effektivität/Datensätze/260623 KBA AWS Export/nzl_1601 - 2605_nur Pkw_ohne 888.csv",
+                  col_names = spalten_namen,
+                  skip = 1)
+```
+## 1.2 Code-Klassifizierung und Sauberkeitsvariablen (Basierend auf offizieller KBA-Kraftstoffcode-Liste)
+
+```{r}
+# ----------------------------------------------------------------------------
+
+# ----------------------------------------------------------------------------
+
+# === 1. CODES NACH ANTRIEBSART EINTEILEN (KBA-KONFORM) ===
+
+# BEV (Batterieelektrisch)
+bev_codes <- c("0004")  # reines Elektrofahrzeug
+
+# FCEV (Wasserstoff/Brennstoffzelle)
+fcev_codes <- c(
+  "0011",  # Wasserstoff
+  "0012",  # kombinierter Betrieb mit Wasserstoff und Elektromotor
+  "0015",  # Brennstoffzelle mit Primärenergie Wasserstoff
+  "0035",  # Hybridantrieb mit Brennstoffzelle (NOVC-FCHV)
+  "0036"   # Hybridantrieb mit Brennstoffzelle und ext. aufladbarem Speicher (OVC-FCHV)
+)
+
+# PHEV (Plug-in-Hybrid)
+phev_codes <- c(
+  "0025",  # PHEV Benzin
+  "0026",  # PHEV Diesel
+  "0027",  # PHEV Flüssiggas (LPG)
+  "0028",  # PHEV Wasserstoff
+  "0029",  # PHEV Vielstoff
+  "0030",  # PHEV Erdgas (NG)
+  "0031",  # PHEV bivalent Wasserstoff/Benzin
+  "0033"   # PHEV Wasserstoff/Erdgas
+)
+
+# HEV (Hybrid OHNE Plug-in)
+hev_codes <- c(
+  "0008",  # kombinierter Betrieb Benzin + Elektromotor
+  "0010",  # kombinierter Betrieb Diesel + Elektromotor
+  "0013",  # bivalent Wasserstoff/Benzin
+  "0014",  # bivalent Wasserstoff/Benzin + Elektromotor
+  "0016",  # Brennstoffzelle Primärenergie Benzin
+  "0017",  # Brennstoffzelle Primärenergie Methanol
+  "0018",  # Brennstoffzelle Primärenergie Ethanol
+  "0019",  # kombiniert Vielstoff + Elektromotor
+  "0021",  # bivalent Benzin/Methan
+  "0022",  # kombiniert Erdgas + Elektromotor
+  "0024",  # kombiniert Flüssiggas (LPG) + Elektromotor
+  "0034"   # Ethanol (E95 etc.)
+)
+
+# Konventionell (Fossil)
+konventionell_codes <- c(
+  "0001",  # Benzin
+  "0002",  # Diesel
+  "0003",  # Vielstoff
+  "0005",  # Flüssiggas (LPG)
+  "0006",  # bivalent Benzin/Flüssiggas
+  "0007",  # bivalent Benzin/Erdgas
+  "0009",  # Erdgas (NG)
+  "0020",  # Methan (Biogas)
+  "0023",  # Benzin/Ethanol (E85)
+  "0032",  # Wasserstoff/Erdgas (Kraftstoffgemisch)
+  "0037",  # Zweistoff LNG/Diesel
+  "0038"   # Verflüssigtes Erdgas (LNG)
+)
+
+# Unbekannt
+unbekannt_codes <- c("9999", "0000")
+
+# === 2. SAUBERKEITSDEFINITIONEN ERSTELLEN ===
+
+# Sauber (CVD-konform): Nur BEV + FCEV
+saubere_codes <- c(bev_codes, fcev_codes)
+
+# Sauber (erweitert): BEV + FCEV + PHEV
+saubere_codes_mit_phev <- c(bev_codes, fcev_codes, phev_codes)
+
+# Nicht-sauber (für Definition 1): Alles außer BEV + FCEV
+nicht_saubere_codes <- c(hev_codes, konventionell_codes, phev_codes, unbekannt_codes)
+
+# === 3. VARIABLEN ERSTELLEN ===
+
+kba_daten <- kba_daten %>%
+  mutate(
+    # Variable 1: Sauber ohne PHEV (CVD-konform)
+    # BEV + FCEV = "Sauber", alles andere = "Nicht sauber"
+    Sauber_im_Sinne_CVD = case_when(
+      code_zur_kraftstoffart %in% saubere_codes ~ "Sauber",
+      code_zur_kraftstoffart %in% nicht_saubere_codes ~ "Nicht sauber",
+      TRUE ~ NA_character_
+    ),
+    
+    # Variable 2: Sauber mit PHEV (erweiterte Definition)
+    # BEV + FCEV + PHEV = "Sauber", Rest = "Nicht sauber"
+    Sauber_im_Sinne_CVD_PHEV = case_when(
+      code_zur_kraftstoffart %in% saubere_codes_mit_phev ~ "Sauber",
+      code_zur_kraftstoffart %in% c(hev_codes, konventionell_codes, unbekannt_codes) ~ "Nicht sauber",
+      TRUE ~ NA_character_
+    ),
+    
+    # Variable 3: Detaillierte Antriebsart (6 Kategorien)
+    Antriebsart_Detail = case_when(
+      code_zur_kraftstoffart %in% bev_codes ~ "BEV",
+      code_zur_kraftstoffart %in% fcev_codes ~ "FCEV",
+      code_zur_kraftstoffart %in% phev_codes ~ "PHEV",
+      code_zur_kraftstoffart %in% hev_codes ~ "HEV",
+      code_zur_kraftstoffart %in% konventionell_codes ~ "Konventionell",
+      code_zur_kraftstoffart %in% unbekannt_codes ~ "Unbekannt",
+      TRUE ~ "Nicht klassifiziert"
+    )
+  )
+
+# === 4. KONTROLLE ===
+
+cat("\n=== VARIABLEN ERSTELLT ===\n\n")
+
+cat("Variable 1: Sauber_im_Sinne_CVD (nur BEV+FCEV)\n")
+table(kba_daten$Sauber_im_Sinne_CVD, useNA = "always")
+
+cat("\n\nVariable 2: Sauber_im_Sinne_CVD_PHEV (BEV+FCEV+PHEV)\n")
+table(kba_daten$Sauber_im_Sinne_CVD_PHEV, useNA = "always")
+
+cat("\n\nVariable 3: Antriebsart_Detail (6 Kategorien)\n")
+table(kba_daten$Antriebsart_Detail, useNA = "always")
+
+# Fahrzeuge nach Antriebsart
+cat("\n\n=== FAHRZEUGE NACH ANTRIEBSART ===\n")
+kba_daten %>%
+  group_by(Antriebsart_Detail) %>%
+  summarise(Anzahl = sum(anzahl, na.rm = TRUE)) %>%
+  arrange(desc(Anzahl)) %>%
+  print()
+```
+
+
+
+## 1.3 Neue Fahrzeugklassen-Variabeln erstellen
+
+```{r}
+
+## 1.3 Neue Fahrzeugklassen-Variablen erstellen
+library(dplyr)
+library(stringr)
+
+# ----------------------------------------------------------------------------
+# Variable 1: fahrzeugklasse_code (detailliert, unverändert)
+# ----------------------------------------------------------------------------
+kba_daten <- kba_daten %>%
+  mutate(
+    fahrzeugklasse_code = case_when(
+      str_detect(code_zur_fahrzeugart, "M1") ~ "M1",
+      str_detect(code_zur_fahrzeugart, "M2") ~ "M2",
+      str_detect(code_zur_fahrzeugart, "M3") ~ "M3",
+      str_detect(code_zur_fahrzeugart, "N1") ~ "N1",
+      str_detect(code_zur_fahrzeugart, "N2") ~ "N2",
+      str_detect(code_zur_fahrzeugart, "N3") ~ "N3",
+      TRUE ~ "Sonstige"
+    )
+  )
+
+# ----------------------------------------------------------------------------
+# Variable 2: fahrzeugklasse_gruppe (NEU: 4 analytische Kategorien)
+#   Pkw         = M1
+#   leichte Nfz = M2 & N1
+#   Schwere Nfz = N2 & N3
+#   Busse       = M3
+# Hinweis: NICHT identisch mit der rechtlichen CVD-Quotengruppe
+#          (dort M1+M2+N1 = eine Gruppe "leichte Fahrzeuge").
+# ----------------------------------------------------------------------------
+kba_daten <- kba_daten %>%
+  mutate(
+    fahrzeugklasse_gruppe = case_when(
+      str_detect(code_zur_fahrzeugart, "M1") ~ "Pkw",
+      str_detect(code_zur_fahrzeugart, "M2") ~ "leichte Nfz",
+      str_detect(code_zur_fahrzeugart, "N1") ~ "leichte Nfz",
+      str_detect(code_zur_fahrzeugart, "N2") ~ "Schwere Nfz",
+      str_detect(code_zur_fahrzeugart, "N3") ~ "Schwere Nfz",
+      str_detect(code_zur_fahrzeugart, "M3") ~ "Busse",
+      TRUE ~ "Sonstige"
+    ),
+    # optional als geordneter Faktor für Tabellen/Plots
+    fahrzeugklasse_gruppe = factor(
+      fahrzeugklasse_gruppe,
+      levels = c("Pkw", "leichte Nfz", "Schwere Nfz", "Busse", "Sonstige")
+    )
+  )
+
+# ----------------------------------------------------------------------------
+# CHECKS
+# ----------------------------------------------------------------------------
+cat("\n=== FAHRZEUGKLASSE_CODE ===\n")
+kba_daten %>%
+  count(fahrzeugklasse_code, sort = TRUE) %>%
+  mutate(anteil = n / sum(n) * 100) %>%
+  print()
+
+cat("\n=== FAHRZEUGKLASSE_GRUPPE ===\n")
+kba_daten %>%
+  count(fahrzeugklasse_gruppe) %>%
+  mutate(anteil = n / sum(n) * 100) %>%
+  print()
+
+cat("\n=== KREUZTABELLE ===\n")
+kba_daten %>%
+  count(fahrzeugklasse_code, fahrzeugklasse_gruppe) %>%
+  tidyr::pivot_wider(names_from = fahrzeugklasse_gruppe,
+                     values_from = n,
+                     values_fill = 0) %>%
+  print()
+
+cat("\n=== BEISPIELE FÜR ZUORDNUNG ===\n")
+kba_daten %>%
+  distinct(code_zur_fahrzeugart, fahrzeugklasse_code, fahrzeugklasse_gruppe) %>%
+  arrange(code_zur_fahrzeugart) %>%
+  head(20) %>%
+  print()
+
+# ----------------------------------------------------------------------------
+# 1.4 Gefilterter Datensatz: nur Pkw (M1) für das ITS
+# ----------------------------------------------------------------------------
+kba_daten_pkw <- kba_daten %>%
+  filter(fahrzeugklasse_code == "M1")
+
+cat("\n=== KONTROLLE kba_daten_pkw ===\n")
+cat("Zeilen gesamt:", nrow(kba_daten), "| davon M1:", nrow(kba_daten_pkw), "\n")
+kba_daten_pkw %>%
+  count(fahrzeugklasse_code, fahrzeugklasse_gruppe) %>%
+  print()
+```
+## 1.4 Sonderfahrzeuge (M1) ausfiltern
+
+```{r}
+
+# Entfernt die im NOW-Screenshot (Tabelle 5, §4 Abs. 1 Nr. 7–10) gelisteten
+# M1-Sonderaufbauten aus dem Pkw-Datensatz.
+# Aufbau-Codes:  SB = beschussgeschützt | SC = Krankenwagen
+#                SD = Leichenwagen      | SH = rollstuhlgerecht
+# Jeweils M1 und M1G. NICHT entfernt: SA (Wohnmobil).
+library(dplyr)
+library(stringr)
+
+# Regex: "M1" optional gefolgt von "G", optionalem Trennzeichen, dann S[BCDH]
+sonder_pattern <- "M1G?\\s*[-_]?\\s*S[BCDH]\\b"
+
+# ----------------------------------------------------------------------------
+# PRE-CHECK: Was würde entfernt? (vor dem eigentlichen Filtern ansehen!)
+# ----------------------------------------------------------------------------
+treffer <- kba_daten_pkw %>%
+  filter(str_detect(code_zur_fahrzeugart, sonder_pattern))
+
+cat("\n=== PRE-CHECK: zu entfernende Sonderfahrzeuge ===\n")
+if (nrow(treffer) == 0) {
+  warning(
+    "Kein Treffer fuer das Sonder-Pattern. Vermutlich steht der Aufbau ",
+    "NICHT in 'code_zur_fahrzeugart' (oder anderes Format). ",
+    "Bitte distinct(code_zur_fahrzeugart) pruefen und Pattern/Spalte anpassen."
+  )
+  # Diagnose: welche Codes gibt es ueberhaupt im M1-Datensatz?
+  cat("\nVorhandene code_zur_fahrzeugart-Auspraegungen (M1):\n")
+  kba_daten_pkw %>% distinct(code_zur_fahrzeugart) %>% arrange(code_zur_fahrzeugart) %>% print(n = 50)
+} else {
+  treffer %>%
+    count(code_zur_fahrzeugart, sort = TRUE) %>%
+    print()
+}
+
+# ----------------------------------------------------------------------------
+# FILTER: Sonderfahrzeuge entfernen
+# ----------------------------------------------------------------------------
+n_vorher <- nrow(kba_daten_pkw)
+
+kba_daten_pkw <- kba_daten_pkw %>%
+  filter(!str_detect(code_zur_fahrzeugart, sonder_pattern))
+
+n_nachher <- nrow(kba_daten_pkw)
+
+# ----------------------------------------------------------------------------
+# CONTROL
+# ----------------------------------------------------------------------------
+cat("\n=== KONTROLLE: Filterergebnis ===\n")
+cat("Zeilen vorher:   ", n_vorher, "\n")
+cat("Zeilen entfernt: ", n_vorher - n_nachher, "\n")
+cat("Zeilen nachher:  ", n_nachher, "\n")
+
+# Gegenprobe: kein S[BCDH]-Code darf mehr vorhanden sein
+cat("\nVerbliebene Sonder-Codes (sollte 0 Zeilen sein):\n")
+kba_daten_pkw %>%
+  filter(str_detect(code_zur_fahrzeugart, sonder_pattern)) %>%
+  count(code_zur_fahrzeugart) %>%
+  print()
+```
+
+
+## 1.5 HARMONISIERUNG: O01/O02 + P11/P12 ZUSAMMENFÜHREN
+
+```{r}
+
+kba_daten_pkw <- kba_daten_pkw %>%
+  mutate(
+    # Neue harmonisierte Variable
+    halter_harmonisiert = case_when(
+      code_zur_haltergruppe == "O01" ~ "P11",  # Alt → Neu
+      code_zur_haltergruppe == "O02" ~ "P12",  # Alt → Neu
+      TRUE ~ code_zur_haltergruppe              # Rest bleibt gleich
+    )
+  )
+
+# Check: Hat es funktioniert?
+cat("\n=== VORHER (Originale Codes) ===\n")
+kba_daten_pkw %>%
+  filter(code_zur_haltergruppe %in% c("O01", "O02", "P11", "P12")) %>%
+  count(code_zur_haltergruppe, monat_jahr) %>%
+  tidyr::pivot_wider(names_from = code_zur_haltergruppe, 
+                     values_from = n, values_fill = 0) %>%
+  print(n = 50)
+
+cat("\n=== NACHHER (Harmonisierte Codes) ===\n")
+kba_daten_pkw %>%
+  filter(halter_harmonisiert %in% c("P11", "P12")) %>%
+  count(halter_harmonisiert, monat_jahr) %>%
+  tidyr::pivot_wider(names_from = halter_harmonisiert, 
+                     values_from = n, values_fill = 0) %>%
+  print(n = 50)
+
+# Verfügbarkeit prüfen
+cat("\n=== DATENVERFÜGBARKEIT NACH HARMONISIERUNG ===\n")
+
+for(code in c("P11", "P12")) {
+  quartale_ges <- kba_daten_pkw %>%
+    filter(halter_harmonisiert == code) %>%
+    distinct(monat_jahr) %>%
+    nrow()
+  
+  pre_treatment <- kba_daten_pkw %>%
+    filter(halter_harmonisiert == code,
+           monat_jahr < as.Date("2021-08-01")) %>%
+    distinct(monat_jahr) %>%
+    nrow()
+  
+  erste <- kba_daten_pkw %>%
+    filter(halter_harmonisiert == code) %>%
+    summarise(min = min(monat_jahr)) %>%
+    pull(min)
+  
+  letzte <- kba_daten_pkw %>%
+    filter(halter_harmonisiert == code) %>%
+    summarise(max = max(monat_jahr)) %>%
+    pull(max)
+  
+  cat(sprintf("%s: %d Quartale gesamt | %d Pre-Treatment | %s bis %s\n",
+              code, quartale_ges, pre_treatment, erste, letzte))
+}
+```
+
+
+
+## 1.6 Einteilung der Haltergruppen in drei Kategorien: Öffentlich (P11 + P12), Nichtselbständig (888), Privat (der ganze Rest)
+
+```{r}
+
+kba_daten_pkw <- kba_daten_pkw %>%
+  mutate(
+    sektor = case_when(
+      halter_harmonisiert %in% c("P11", "P12") ~ "Öffentlich",
+      halter_harmonisiert == "888" ~ "Nichtselbständig",
+      TRUE ~ "Privat"
+    )
+  )
+
+# ----------------------------------------------------------------------------
+# CHECKS
+# ----------------------------------------------------------------------------
+
+cat("\n=== VERTEILUNG ALLER SEKTOREN ===\n")
+kba_daten_pkw %>%
+  count(sektor) %>%
+  mutate(anteil = n / sum(n) * 100) %>%
+  arrange(desc(n)) %>%
+  print()
+
+cat("\n=== WIE VIEL SCHLIESSEN WIR AUS? ===\n")
+total <- nrow(kba_daten_pkw)
+ausgeschlossen <- kba_daten_pkw %>% filter(sektor == "Nichtselbständig") %>% nrow()
+cat(sprintf("Gesamt: %d | Nichtselbständig: %d (%.2f%%)\n", 
+            total, ausgeschlossen, ausgeschlossen/total*100))
+```
+
+## 1.7 Aggregation Bundesland × Quartal & Erstellung Outcome-Variable
+
+### 1.7.1 Aggregation
+
+```{r}
+
+kba_its_panel_pkw <- kba_daten_pkw %>%
+  # 1. FILTER
+  filter(
+    sektor == "Öffentlich",
+    fahrzeugklasse_gruppe == "Pkw"
+  ) %>%
+  # 2. ZEITVARIABLEN
+  mutate(
+    jahr = year(monat_jahr),
+    q = quarter(monat_jahr),
+    quartal = as.numeric(jahr) + (as.numeric(q) - 1) / 4,
+    quartal_str = paste0(jahr, "Q", q),
+    post = if_else(quartal >= 2021.5, 1, 0)
+  ) %>%
+  # 3. AGGREGATION
+  group_by(bundesland, quartal, quartal_str, post) %>%
+  summarise(
+    n_sauber = sum(anzahl[Sauber_im_Sinne_CVD == "Sauber"], na.rm = TRUE),
+    n_nicht_sauber = sum(anzahl[Sauber_im_Sinne_CVD == "Nicht sauber"], na.rm = TRUE),
+    n_gesamt = sum(anzahl, na.rm = TRUE),
+    .groups = "drop"
+  ) %>%
+  mutate(
+    share_clean = n_sauber / n_gesamt,
+    share_clean_pct = share_clean * 100
+  ) %>%
+  group_by(bundesland) %>%
+  mutate(bl_id = cur_group_id()) %>%
+  ungroup() %>%
+  mutate(
+    time_trend = quartal - min(quartal)
+  ) %>%
+  arrange(bundesland, quartal)
+
+# ----------------------------------------------------------------------------
+# CHECKS
+# ----------------------------------------------------------------------------
+
+cat("\n=== PANEL-STRUKTUR ===\n")
+cat(sprintf("Bundesländer (N): %d\n", n_distinct(kba_its_panel_pkw$bundesland)))
+cat(sprintf("Quartale (T): %d\n", n_distinct(kba_its_panel_pkw$quartal)))
+cat(sprintf("Beobachtungen (N×T): %d\n", nrow(kba_its_panel_pkw)))
+
+cat("\n=== ERSTE ZEILEN ===\n")
+kba_its_panel_pkw %>%
+  select(bundesland, quartal_str, n_gesamt, n_sauber, share_clean_pct, post) %>%
+  head(20) %>%
+  print()
+
+```
+
+### 1.7.2 Ausschluß "Sonstige"
+
+```{r}
+# Welche Bundesländer sind drin?
+cat("\n=== ALLE BUNDESLÄNDER IM PANEL ===\n")
+kba_its_panel_pkw %>%
+  distinct(bundesland) %>%
+  arrange(bundesland) %>%
+  print(n = 20)
+
+# Oder mit Zählung:
+kba_its_panel_pkw %>%
+  count(bundesland) %>%
+  arrange(bundesland) %>%
+  print(n = 20)
+```
+
+```{r}
+# ----------------------------------------------------------------------------
+# CHECK: Was ist "Sonstige"?
+# ----------------------------------------------------------------------------
+
+cat("\n=== ANTEIL SONSTIGE ===\n")
+kba_its_panel_pkw %>%
+  mutate(ist_sonstige = bundesland == "Sonstige") %>%
+  group_by(ist_sonstige) %>%
+  summarise(
+    n_obs = n(),
+    total_fahrzeuge = sum(n_gesamt),
+    avg_share_clean = mean(share_clean_pct, na.rm = TRUE)
+  ) %>%
+  mutate(
+    anteil_obs = n_obs / sum(n_obs) * 100,
+    anteil_fahrzeuge = total_fahrzeuge / sum(total_fahrzeuge) * 100
+  ) %>%
+  print()
+
+cat("\n=== ENTWICKLUNG ÜBER ZEIT: SONSTIGE ===\n")
+kba_its_panel_pkw %>%
+  filter(bundesland == "Sonstige") %>%
+  select(quartal_str, n_gesamt, n_sauber, share_clean_pct) %>%
+  print(n = 10)
+
+cat("\n=== VERGLEICH: SONSTIGE VS. DURCHSCHNITT ANDERE BL ===\n")
+kba_its_panel_pkw %>%
+  mutate(gruppe = if_else(bundesland == "Sonstige", "Sonstige", "Andere BL")) %>%
+  group_by(gruppe, post) %>%
+  summarise(
+    avg_share = mean(share_clean_pct, na.rm = TRUE),
+    total_n = sum(n_gesamt),
+    .groups = "drop"
+  ) %>%
+  print()
+```
+
+## 1.8 FINALER DATENSATZ: Ohne "Sonstige"
+
+```{r}
+
+kba_its_panel_pkw <- kba_its_panel_pkw %>%
+  filter(bundesland != "Sonstige")
+
+# ----------------------------------------------------------------------------
+# FINALER CHECK
+# ----------------------------------------------------------------------------
+
+cat("\n=== FINALES PANEL ===\n")
+cat(sprintf("Bundesländer (N): %d (sollte 16 sein)\n", 
+            n_distinct(kba_its_panel_pkw$bundesland)))
+cat(sprintf("Quartale (T): %d\n", 
+            n_distinct(kba_its_panel_pkw$quartal)))
+cat(sprintf("Beobachtungen (N×T): %d (sollte 576 sein = 16×36)\n", 
+            nrow(kba_its_panel_pkw)))
+
+cat("\n=== BALANCED PANEL? ===\n")
+kba_its_panel_pkw %>%
+  count(bundesland) %>%
+  summarise(
+    min_t = min(n),
+    max_t = max(n),
+    balanced = if_else(min_t == max_t, "✓ Ja", "✗ Nein")
+  ) %>%
+  print()
+```
+
+
+# 2. Deskriptive Analyse
+## 2.1 Scatter Plots
+
+```{r}
+
+
+# ----------------------------------------------------------------------------
+# Bundesweite Aggregation: pro Quartal über alle BL summieren
+# ----------------------------------------------------------------------------
+kba_its_bund_pkw <- kba_its_panel_pkw %>%
+  group_by(quartal) %>%
+  summarise(
+    n_sauber  = sum(n_sauber,  na.rm = TRUE),
+    n_gesamt  = sum(n_gesamt,  na.rm = TRUE),
+    .groups   = "drop"
+  ) %>%
+  mutate(
+    share_clean_pct = n_sauber / n_gesamt * 100
+  ) %>%
+  arrange(quartal)
+
+# ----------------------------------------------------------------------------
+# Referenzlinien
+# ----------------------------------------------------------------------------
+cutoff_gesetz      <- 2021 + 7/12      # ≈ 2021.583  (August 2021)
+treatment_effektiv <- 2022.5           # Q3 2022
+
+quartal_label <- function(x) {
+  jahr <- floor(x)
+  q    <- round((x - jahr) * 4) + 1
+  paste0(jahr, " Q", q)
+}
+
+# ----------------------------------------------------------------------------
+# Plot
+# ----------------------------------------------------------------------------
+ggplot(kba_its_bund_pkw, aes(x = quartal, y = share_clean_pct)) +
+
+  # Lag-Fenster zwischen Inkrafttreten und geschätztem Wirkungseintritt
+  annotate("rect",
+           xmin = cutoff_gesetz, xmax = treatment_effektiv,
+           ymin = -Inf, ymax = Inf,
+           fill = "grey75", alpha = 0.20) +
+
+  # Bundesweite Zeitreihe
+  geom_line(color = "black", linewidth = 0.7) +
+  geom_point(color = "black", size = 2.2) +
+
+  # Vertikale Marker
+  geom_vline(xintercept = cutoff_gesetz,      linetype = "dashed",
+             color = "#D55E00", linewidth = 0.9) +   # orange = Gesetz
+  geom_vline(xintercept = treatment_effektiv, linetype = "dashed",
+             color = "#0072B2", linewidth = 0.9) +   # blau   = Wirkung
+
+  # Linien-Beschriftung
+  annotate("text", x = cutoff_gesetz, y = Inf,
+           label = "Inkrafttreten\n(Aug 2021)",
+           color = "#D55E00", hjust = 1.08, vjust = 1.4, size = 3, lineheight = 0.9) +
+  annotate("text", x = treatment_effektiv, y = Inf,
+           label = "Geschätzter\nWirkungseintritt\n(Q3 2022)",
+           color = "#0072B2", hjust = -0.08, vjust = 1.4, size = 3, lineheight = 0.9) +
+
+  # Achsen
+  scale_x_continuous(
+    breaks = sort(unique(kba_its_bund_pkw$quartal)),
+    labels = quartal_label
+  ) +
+  scale_y_continuous(labels = function(x) paste0(x, " %")) +
+
+  labs(
+    title    = "Anteil sauberer Pkw-Neuzulassungen (öffentlicher Sektor, bundesweit)",
+    subtitle = "Gewichteter Gesamtanteil über alle 16 Bundesländer je Quartal",
+    x        = "Quartal",
+    y        = "Anteil sauber (BEV + FCEV)",
+    caption  = "Datenquelle: KBA-Neuzulassungen · Haltergruppen P11/P12"
+  ) +
+  theme_minimal(base_size = 11) +
+  theme(
+    axis.text.x      = element_text(angle = 45, hjust = 1),
+    plot.title       = element_text(face = "bold"),
+    panel.grid.minor = element_blank()
+  )
+```
+
+## 2.2 Scatterplot: Vergleich Mit/Ohne PHEV
+```{r}
+
+
+# ----------------------------------------------------------------------------
+# Bundesweite Aggregation mit BEIDEN Sauberkeitsdefinitionen
+# (frisch aus kba_daten_pkw, da kba_its_panel_pkw nur die enge Definition hat)
+# ----------------------------------------------------------------------------
+kba_its_bund_pkw2 <- kba_daten_pkw %>%
+  filter(
+    sektor == "Öffentlich",
+    fahrzeugklasse_gruppe == "Pkw"
+  ) %>%
+  mutate(
+    jahr    = year(monat_jahr),
+    q       = quarter(monat_jahr),
+    quartal = jahr + (q - 1) / 4
+  ) %>%
+  group_by(quartal) %>%
+  summarise(
+    # enge Definition: BEV + FCEV
+    n_sauber_eng  = sum(anzahl[Sauber_im_Sinne_CVD == "Sauber"], na.rm = TRUE),
+    # erweiterte Definition: BEV + FCEV + PHEV
+    n_sauber_phev = sum(anzahl[Sauber_im_Sinne_CVD_PHEV == "Sauber"], na.rm = TRUE),
+    n_gesamt      = sum(anzahl, na.rm = TRUE),
+    .groups = "drop"
+  ) %>%
+  mutate(
+    `BEV + FCEV`          = n_sauber_eng  / n_gesamt * 100,
+    `BEV + FCEV + PHEV`   = n_sauber_phev / n_gesamt * 100
+  ) %>%
+  arrange(quartal)
+
+# Long-Format für zwei Linien
+kba_its_bund_pkw2_long <- kba_its_bund_pkw2 %>%
+  select(quartal, `BEV + FCEV`, `BEV + FCEV + PHEV`) %>%
+  pivot_longer(
+    cols      = c(`BEV + FCEV`, `BEV + FCEV + PHEV`),
+    names_to  = "definition",
+    values_to = "share_clean_pct"
+  )
+
+# ----------------------------------------------------------------------------
+# Referenzlinien
+# ----------------------------------------------------------------------------
+cutoff_gesetz      <- 2021 + 7/12      # ≈ 2021.583  (August 2021)
+treatment_effektiv <- 2022.5           # Q3 2022
+
+quartal_label <- function(x) {
+  jahr <- floor(x)
+  q    <- round((x - jahr) * 4) + 1
+  paste0(jahr, " Q", q)
+}
+
+# ----------------------------------------------------------------------------
+# Plot
+# ----------------------------------------------------------------------------
+ggplot(kba_its_bund_pkw2_long,
+       aes(x = quartal, y = share_clean_pct,
+           color = definition, shape = definition)) +
+
+  # Lag-Fenster
+  annotate("rect",
+           xmin = cutoff_gesetz, xmax = treatment_effektiv,
+           ymin = -Inf, ymax = Inf,
+           fill = "grey75", alpha = 0.20) +
+
+  # Zwei Zeitreihen
+  geom_line(linewidth = 0.7) +
+  geom_point(size = 2.2) +
+
+  # Vertikale Marker
+  geom_vline(xintercept = cutoff_gesetz,      linetype = "dashed",
+             color = "#D55E00", linewidth = 0.9) +
+  geom_vline(xintercept = treatment_effektiv, linetype = "dashed",
+             color = "#0072B2", linewidth = 0.9) +
+
+  # Linien-Beschriftung
+  annotate("text", x = cutoff_gesetz, y = Inf,
+           label = "Inkrafttreten\n(Aug 2021)",
+           color = "#D55E00", hjust = 1.08, vjust = 1.4, size = 3, lineheight = 0.9) +
+  annotate("text", x = treatment_effektiv, y = Inf,
+           label = "Geschätzter\nWirkungseintritt\n(Q3 2022)",
+           color = "#0072B2", hjust = -0.08, vjust = 1.4, size = 3, lineheight = 0.9) +
+
+  # Farben für die zwei Definitionen (von den Markerfarben unterscheidbar)
+  scale_color_manual(values = c("BEV + FCEV"        = "#000000",
+                                "BEV + FCEV + PHEV" = "#009E73")) +
+  scale_shape_manual(values = c("BEV + FCEV"        = 16,
+                                "BEV + FCEV + PHEV" = 17)) +
+
+  # Achsen
+  scale_x_continuous(
+    breaks = sort(unique(kba_its_bund_pkw2_long$quartal)),
+    labels = quartal_label
+  ) +
+  scale_y_continuous(labels = function(x) paste0(x, " %")) +
+
+  labs(
+    title    = "Anteil sauberer Pkw-Neuzulassungen (öffentlicher Sektor, bundesweit)",
+    subtitle = "Vergleich zweier Sauberkeitsdefinitionen",
+    x        = "Quartal",
+    y        = "Anteil sauber",
+    color    = "Definition",
+    shape    = "Definition",
+    caption  = "Datenquelle: KBA-Neuzulassungen · Haltergruppen P11/P12"
+  ) +
+  theme_minimal(base_size = 11) +
+  theme(
+    axis.text.x      = element_text(angle = 45, hjust = 1),
+    plot.title       = element_text(face = "bold"),
+    panel.grid.minor = element_blank(),
+    legend.position  = "bottom"
+  )
+```
+
+## 2.3 Scatterplot: Öffentlich vs. Privat
+```{r}
+library(tidyverse)
+
+# ----------------------------------------------------------------------------
+# Bundesweite Aggregation je Sektor (öffentlich vs. privat), enge Definition
+# ----------------------------------------------------------------------------
+kba_sektor_vergleich <- kba_daten_pkw %>%
+  filter(
+    sektor %in% c("Öffentlich", "Privat"),
+    fahrzeugklasse_gruppe == "Pkw"
+  ) %>%
+  mutate(
+    jahr    = year(monat_jahr),
+    q       = quarter(monat_jahr),
+    quartal = jahr + (q - 1) / 4
+  ) %>%
+  group_by(sektor, quartal) %>%
+  summarise(
+    n_sauber = sum(anzahl[Sauber_im_Sinne_CVD == "Sauber"], na.rm = TRUE),
+    n_gesamt = sum(anzahl, na.rm = TRUE),
+    .groups  = "drop"
+  ) %>%
+  mutate(
+    share_clean_pct = n_sauber / n_gesamt * 100
+  ) %>%
+  arrange(sektor, quartal)
+
+# ----------------------------------------------------------------------------
+# Referenzlinien
+# ----------------------------------------------------------------------------
+cutoff_gesetz      <- 2021 + 7/12      # ≈ 2021.583  (August 2021)
+treatment_effektiv <- 2022.5           # Q3 2022
+
+quartal_label <- function(x) {
+  jahr <- floor(x)
+  q    <- round((x - jahr) * 4) + 1
+  paste0(jahr, " Q", q)
+}
+
+# ----------------------------------------------------------------------------
+# Plot
+# ----------------------------------------------------------------------------
+ggplot(kba_sektor_vergleich,
+       aes(x = quartal, y = share_clean_pct,
+           color = sektor, shape = sektor)) +
+
+  # Lag-Fenster
+  annotate("rect",
+           xmin = cutoff_gesetz, xmax = treatment_effektiv,
+           ymin = -Inf, ymax = Inf,
+           fill = "grey75", alpha = 0.20) +
+
+  # Zwei Sektor-Zeitreihen
+  geom_line(linewidth = 0.7) +
+  geom_point(size = 2.2) +
+
+  # Vertikale Marker
+  geom_vline(xintercept = cutoff_gesetz,      linetype = "dashed",
+             color = "#D55E00", linewidth = 0.9) +
+  geom_vline(xintercept = treatment_effektiv, linetype = "dashed",
+             color = "#0072B2", linewidth = 0.9) +
+
+  # Linien-Beschriftung
+  annotate("text", x = cutoff_gesetz, y = Inf,
+           label = "Inkrafttreten\n(Aug 2021)",
+           color = "#D55E00", hjust = 1.08, vjust = 1.4, size = 3, lineheight = 0.9) +
+  annotate("text", x = treatment_effektiv, y = Inf,
+           label = "Geschätzter\nWirkungseintritt\n(Q3 2022)",
+           color = "#0072B2", hjust = -0.08, vjust = 1.4, size = 3, lineheight = 0.9) +
+
+  # Sektor-Farben (klar von Markern unterscheidbar)
+  scale_color_manual(values = c("Öffentlich" = "#000000",
+                                "Privat"     = "#CC79A7")) +
+  scale_shape_manual(values = c("Öffentlich" = 16,
+                                "Privat"     = 17)) +
+
+  # Achsen
+  scale_x_continuous(
+    breaks = sort(unique(kba_sektor_vergleich$quartal)),
+    labels = quartal_label
+  ) +
+  scale_y_continuous(labels = function(x) paste0(x, " %")) +
+
+  labs(
+    title    = "Anteil sauberer Pkw-Neuzulassungen: öffentlich vs. privat (bundesweit)",
+    subtitle = "Enge Definition (BEV + FCEV) · gewichteter Gesamtanteil je Quartal",
+    x        = "Quartal",
+    y        = "Anteil sauber",
+    color    = "Sektor",
+    shape    = "Sektor",
+    caption  = "Datenquelle: KBA-Neuzulassungen · öffentlich = P11/P12"
+  ) +
+  theme_minimal(base_size = 11) +
+  theme(
+    axis.text.x      = element_text(angle = 45, hjust = 1),
+    plot.title       = element_text(face = "bold"),
+    panel.grid.minor = element_blank(),
+    legend.position  = "bottom"
+  )
+```
+
+#2.4 Saisonalität
+
+```{r}
+library(tidyverse)
+
+# ----------------------------------------------------------------------------
+# Saison-Hilfsdaten: Jahr und Quartalsziffer aus der Dezimal-Zeitachse lösen
+# ----------------------------------------------------------------------------
+saison_bund <- kba_its_bund_pkw %>%
+  mutate(
+    jahr    = floor(quartal),
+    q_num   = round((quartal - jahr) * 4) + 1,
+    q_label = factor(paste0("Q", q_num), levels = c("Q1", "Q2", "Q3", "Q4")),
+    jahr    = factor(jahr)
+  )
+
+# ----------------------------------------------------------------------------
+# Plot A: ANTEIL sauber (reproduziert deinen Anhang)
+# ----------------------------------------------------------------------------
+ggplot(saison_bund, aes(x = q_label, y = share_clean_pct,
+                        color = jahr, group = jahr)) +
+  geom_line(linewidth = 0.7) +
+  geom_point(size = 1.8) +
+  scale_y_continuous(labels = function(x) paste0(x, " %")) +
+  labs(
+    title = "Saisonmuster: Anteil sauberer Pkw-Neuzulassungen",
+    subtitle = "öffentlicher Sektor, bundesweit · enge Definition (BEV + FCEV)",
+    x = "Quartal im Jahr", y = "Anteil sauber", color = "Jahr"
+  ) +
+  theme_minimal(base_size = 11) +
+  theme(plot.title = element_text(face = "bold"))
+
+# ----------------------------------------------------------------------------
+# Plot B: GESAMTZULASSUNGEN (absolute Mengen)
+# ----------------------------------------------------------------------------
+ggplot(saison_bund, aes(x = q_label, y = n_gesamt,
+                        color = jahr, group = jahr)) +
+  geom_line(linewidth = 0.7) +
+  geom_point(size = 1.8) +
+  scale_y_continuous(labels = scales::comma_format(big.mark = ".", decimal.mark = ",")) +
+  labs(
+    title = "Saisonmuster: Gesamtzahl öffentlicher Pkw-Neuzulassungen",
+    subtitle = "öffentlicher Sektor, bundesweit · absolute Mengen je Quartal",
+    x = "Quartal im Jahr", y = "Anzahl Neuzulassungen", color = "Jahr"
+  ) +
+  theme_minimal(base_size = 11) +
+  theme(plot.title = element_text(face = "bold"))
+```
+#2.5 Pre-Trend Diagnose (Entscheidung für funktionale Form)
+
+# 2.5.1 
+```{r}
+
+# ----------------------------------------------------------------------------
+# Pre-Periode isolieren (vor Inkrafttreten August 2021)
+# Knot-relevant: wir schauen NUR auf die Zeit vor dem Cut-Off
+# ----------------------------------------------------------------------------
+cutoff_gesetz <- 2021 + 7/12
+
+pre_bund <- kba_its_bund_pkw %>%
+  filter(quartal < cutoff_gesetz)
+
+quartal_label <- function(x) {
+  jahr <- floor(x)
+  q    <- round((x - jahr) * 4) + 1
+  paste0(jahr, " Q", q)
+}
+
+# ----------------------------------------------------------------------------
+# DIAGNOSE 1: LOESS vs. lineare Anpassung auf der Pre-Periode
+# Zeigt, ob die Punkte einer Geraden folgen oder sich biegen
+# ----------------------------------------------------------------------------
+ggplot(pre_bund, aes(x = quartal, y = share_clean_pct)) +
+  geom_point(size = 2.4, color = "grey25") +
+  # lineare Referenz (das, was ein einfacher Pre-Slope annimmt)
+  geom_smooth(method = "lm", se = FALSE,
+              color = "#D55E00", linewidth = 0.9, linetype = "dashed") +
+  # datengetriebener Smoother (frei gekrümmt)
+  geom_smooth(method = "loess", se = TRUE, span = 0.9,
+              color = "#0072B2", linewidth = 0.9, fill = "#0072B2", alpha = 0.12) +
+  scale_x_continuous(breaks = sort(unique(pre_bund$quartal)),
+                     labels = quartal_label) +
+  scale_y_continuous(labels = function(x) paste0(x, " %")) +
+  labs(
+    title    = "Pre-Trend-Diagnose: linear vs. LOESS",
+    subtitle = "öffentlicher Sektor, Pre-Periode (2017 Q1 – 2021 Q2) · orange = linear, blau = LOESS",
+    x = "Quartal", y = "Anteil sauber (BEV + FCEV)"
+  ) +
+  theme_minimal(base_size = 11) +
+  theme(axis.text.x = element_text(angle = 45, hjust = 1),
+        plot.title = element_text(face = "bold"),
+        panel.grid.minor = element_blank())
+```
+
+```{r}
+# ----------------------------------------------------------------------------
+# DIAGNOSE 2: Linearität auf der LOGIT-Skala prüfen
+# Technologiediffusion ist oft logit-linear, nicht level-linear
+# ----------------------------------------------------------------------------
+pre_bund_logit <- pre_bund %>%
+  mutate(
+    share = n_sauber / n_gesamt,
+    # kleine Korrektur gegen Logit-Probleme bei Werten nahe 0
+    share_adj = pmin(pmax(share, 0.001), 0.999),
+    logit_share = log(share_adj / (1 - share_adj))
+  )
+
+ggplot(pre_bund_logit, aes(x = quartal, y = logit_share)) +
+  geom_point(size = 2.4, color = "grey25") +
+  geom_smooth(method = "lm", se = FALSE,
+              color = "#D55E00", linewidth = 0.9, linetype = "dashed") +
+  geom_smooth(method = "loess", se = TRUE, span = 0.9,
+              color = "#0072B2", linewidth = 0.9, fill = "#0072B2", alpha = 0.12) +
+  scale_x_continuous(breaks = sort(unique(pre_bund_logit$quartal)),
+                     labels = quartal_label) +
+  labs(
+    title    = "Pre-Trend-Diagnose auf der Logit-Skala",
+    subtitle = "Liegen die Punkte hier gerader als auf der Prozent-Skala? → logistische Form",
+    x = "Quartal", y = "Logit(Anteil sauber)"
+  ) +
+  theme_minimal(base_size = 11) +
+  theme(axis.text.x = element_text(angle = 45, hjust = 1),
+        plot.title = element_text(face = "bold"),
+        panel.grid.minor = element_blank())
+```
+
+```{r}
+library(strucchange)
+library(tidyverse)
+
+# ----------------------------------------------------------------------------
+# Pre-Periode (inkl. Lag-Fenster): alles vor dem Knot Q3 2022
+# ----------------------------------------------------------------------------
+knot <- 2022.5
+
+pre_serie <- kba_its_bund_pkw %>%
+  filter(quartal < knot) %>%
+  arrange(quartal) %>%
+  mutate(t = row_number())          # ganzzahliger Zeitindex 1..n
+
+cat("Pre-Beobachtungen:", nrow(pre_serie),
+    "| von", quartal_label(min(pre_serie$quartal)),
+    "bis", quartal_label(max(pre_serie$quartal)), "\n")
+
+# ----------------------------------------------------------------------------
+# SCHRITT 1: Test auf VORHANDENSEIN eines Bruchs (supF-Test)
+# H0: kein Bruch (stabile lineare Trendbeziehung) vs. H1: ein Bruch
+# from = 0.15  -> 15 % Trimming an den Rändern (Mindestsegmentgröße)
+# ----------------------------------------------------------------------------
+fs <- Fstats(share_clean_pct ~ t, data = pre_serie, from = 0.15)
+print(sctest(fs))                   # supF-Statistik + p-Wert
+plot(fs, main = "F-Statistik über die Zeit (Maximum = wahrscheinlichster Bruch)")
+
+# ----------------------------------------------------------------------------
+# SCHRITT 2: ANZAHL & LAGE der Brüche (Bai-Perron, Auswahl via BIC)
+# ----------------------------------------------------------------------------
+bp <- breakpoints(share_clean_pct ~ t, data = pre_serie, h = 0.15)
+print(summary(bp))                  # RSS & BIC für 0,1,2,... Brüche
+plot(bp, main = "BIC nach Anzahl der Brüche")
+
+# Optimale Bruchpunkt-Lösung nach BIC
+bps <- breakpoints(bp)$breakpoints  # Index/Indizes des/der Bruchs/Brüche
+
+if (!any(is.na(bps))) {
+  cat("\nGeschätzte Bruchpunkte bei:\n")
+  print(quartal_label(pre_serie$quartal[bps]))
+
+  # Konfidenzintervalle der Bruchdatierung (wichtig: oft breit!)
+  ci <- confint(bp)
+  cat("\nKonfidenzintervalle der Bruch-Datierung (Index):\n")
+  print(ci$confint)
+} else {
+  cat("\nBIC bevorzugt KEINEN Bruch – stabiler linearer Pre-Trend.\n")
+}
+# ----------------------------------------------------------------------------
+# SCHRITT 3 (robust): segmentierte Anpassung, fängt "kein Bruch" sauber ab
+# ----------------------------------------------------------------------------
+bps <- breakpoints(bp)$breakpoints   # NA, falls BIC keinen Bruch wählt
+
+hat_bruch <- !any(is.na(bps))
+
+if (hat_bruch) {
+  # --- Fall: mind. ein Bruch -> segmentweise Steigungen ---
+  seg_id <- rep(1L, nrow(pre_serie))
+  for (b in bps) seg_id[(b + 1):nrow(pre_serie)] <- seg_id[(b + 1):nrow(pre_serie)] + 1L
+  pre_serie$segment <- factor(seg_id)
+
+  mod_seg <- lm(share_clean_pct ~ segment * t, data = pre_serie)
+  cat("\n=== SEGMENT-MODELL (mit Bruch) ===\n")
+  print(coef(mod_seg))
+} else {
+  # --- Fall: kein Bruch -> einfache lineare Anpassung ---
+  cat("\n=== KEIN STRUKTURBRUCH (BIC) -> einfache lineare Pre-Anpassung ===\n")
+  mod_seg <- lm(share_clean_pct ~ t, data = pre_serie)
+  print(coef(mod_seg))
+}
+
+pre_serie$fit_seg <- predict(mod_seg)
+
+ggplot(pre_serie, aes(x = quartal, y = share_clean_pct)) +
+  geom_point(size = 2.4, color = "grey25") +
+  geom_line(aes(y = fit_seg,
+                group = if (hat_bruch) pre_serie$segment else 1),
+            color = "#0072B2", linewidth = 1) +
+  { if (hat_bruch)
+      geom_vline(xintercept = pre_serie$quartal[bps],
+                 linetype = "dashed", color = "#D55E00", linewidth = 0.9) } +
+  scale_x_continuous(breaks = sort(unique(pre_serie$quartal)),
+                     labels = quartal_label) +
+  scale_y_continuous(labels = function(x) paste0(x, " %")) +
+  labs(title = "Strukturbruch-Test: Pre-Trend-Anpassung",
+       subtitle = if (hat_bruch)
+                    "blau = segmentiert · orange = Bruchpunkt(e)"
+                  else
+                    "kein Bruch nach BIC · einfache lineare Anpassung",
+       x = "Quartal", y = "Anteil sauber (BEV + FCEV)") +
+  theme_minimal(base_size = 11) +
+  theme(axis.text.x = element_text(angle = 45, hjust = 1),
+        plot.title = element_text(face = "bold"),
+        panel.grid.minor = element_blank())
+```
+```{r}
+library(tidyverse)
+
+# ----------------------------------------------------------------------------
+# Absolute Mengen je Sektor (öffentlich vs. privat), bundesweit je Quartal
+# ----------------------------------------------------------------------------
+mengen_sektor <- kba_daten_pkw %>%
+  filter(
+    sektor %in% c("Öffentlich", "Privat"),
+    fahrzeugklasse_gruppe == "Pkw"
+  ) %>%
+  mutate(
+    jahr    = year(monat_jahr),
+    q       = quarter(monat_jahr),
+    quartal = jahr + (q - 1) / 4
+  ) %>%
+  group_by(sektor, quartal) %>%
+  summarise(
+    n_gesamt = sum(anzahl, na.rm = TRUE),
+    n_sauber = sum(anzahl[Sauber_im_Sinne_CVD == "Sauber"], na.rm = TRUE),
+    .groups  = "drop"
+  ) %>%
+  arrange(sektor, quartal)
+
+cutoff_gesetz      <- 2021 + 7/12
+treatment_effektiv <- 2022.5
+quartal_label <- function(x) {
+  jahr <- floor(x); q <- round((x - jahr) * 4) + 1; paste0(jahr, " Q", q)
+}
+
+# ----------------------------------------------------------------------------
+# PLOT A: Gesamtmengen im direkten Vergleich (log-Skala wegen Größenunterschied)
+# ----------------------------------------------------------------------------
+ggplot(mengen_sektor, aes(x = quartal, y = n_gesamt,
+                          color = sektor, shape = sektor)) +
+  annotate("rect", xmin = cutoff_gesetz, xmax = treatment_effektiv,
+           ymin = 0, ymax = Inf, fill = "grey75", alpha = 0.20) +
+  geom_line(linewidth = 0.7) +
+  geom_point(size = 2) +
+  geom_vline(xintercept = c(cutoff_gesetz, treatment_effektiv),
+             linetype = "dashed", color = c("#D55E00", "#0072B2"), linewidth = 0.8) +
+  scale_color_manual(values = c("Öffentlich" = "#000000", "Privat" = "#CC79A7")) +
+  scale_shape_manual(values = c("Öffentlich" = 16, "Privat" = 17)) +
+  scale_y_log10(labels = scales::comma_format(big.mark = ".", decimal.mark = ",")) +
+  scale_x_continuous(breaks = sort(unique(mengen_sektor$quartal)), labels = quartal_label) +
+  labs(title = "Absolute Pkw-Neuzulassungen: öffentlich vs. privat (log-Skala)",
+       subtitle = "Gesamtmengen je Quartal · log-Achse wegen Größenunterschied",
+       x = "Quartal", y = "Anzahl (log)", color = "Sektor", shape = "Sektor") +
+  theme_minimal(base_size = 11) +
+  theme(axis.text.x = element_text(angle = 45, hjust = 1),
+        plot.title = element_text(face = "bold"),
+        panel.grid.minor = element_blank(), legend.position = "bottom")
+
+# ----------------------------------------------------------------------------
+# PLOT B: NUR privater Sektor – Nenner (n_gesamt) und Zähler (n_sauber)
+# Zeigt, ob die Anteils-Spikes von Mengenschwankungen kommen
+# ----------------------------------------------------------------------------
+mengen_sektor %>%
+  filter(sektor == "Privat") %>%
+  pivot_longer(c(n_gesamt, n_sauber), names_to = "groesse", values_to = "n") %>%
+  mutate(groesse = recode(groesse, n_gesamt = "Gesamt (Nenner)",
+                                    n_sauber = "Sauber (Zähler)")) %>%
+  ggplot(aes(x = quartal, y = n, color = groesse)) +
+  annotate("rect", xmin = cutoff_gesetz, xmax = treatment_effektiv,
+           ymin = -Inf, ymax = Inf, fill = "grey75", alpha = 0.20) +
+  geom_line(linewidth = 0.7) + geom_point(size = 2) +
+  geom_vline(xintercept = c(cutoff_gesetz, treatment_effektiv),
+             linetype = "dashed", color = c("#D55E00", "#0072B2"), linewidth = 0.8) +
+  scale_color_manual(values = c("Gesamt (Nenner)" = "grey40", "Sauber (Zähler)" = "#009E73")) +
+  scale_y_continuous(labels = scales::comma_format(big.mark = ".", decimal.mark = ",")) +
+  scale_x_continuous(breaks = sort(unique(mengen_sektor$quartal)), labels = quartal_label) +
+  labs(title = "Privater Sektor: Nenner vs. Zähler",
+       subtitle = "Sind die Anteils-Spikes Mengen-Artefakte oder echte Zähler-Bewegungen?",
+       x = "Quartal", y = "Anzahl", color = NULL) +
+  theme_minimal(base_size = 11) +
+  theme(axis.text.x = element_text(angle = 45, hjust = 1),
+        plot.title = element_text(face = "bold"),
+        panel.grid.minor = element_blank(), legend.position = "bottom")
+```
+## 3. Segmented Regression Analyse
+
+```{r}
+library(tidyverse)
+library(sandwich)
+library(lmtest)
+
+# ----------------------------------------------------------------------------
+# Marker
+# ----------------------------------------------------------------------------
+knot_time     <- 2022.5       # Q3 2022 – geschätzter Wirkungseintritt (= Knot)
+cutoff_gesetz <- 2021 + 7/12  # Aug 2021 – Inkrafttreten (nur visueller Marker)
+
+# ----------------------------------------------------------------------------
+# ITS-Variablen auf der aggregierten Reihe (Wagner-Parameterisierung)
+#   time  = laufender Zeitindex (Pre-Slope)
+#   post  = Level-Dummy (0 vor Knot, 1 ab Knot) -> Niveausprung
+#   trend = Post-Zähler (0 vor Knot, dann 1,2,3,...) -> Slope-Änderung
+# ----------------------------------------------------------------------------
+its_data <- kba_its_bund_pkw %>%
+  arrange(quartal) %>%
+  mutate(
+    time  = row_number(),
+    post  = if_else(quartal >= knot_time, 1L, 0L),
+    trend = cumsum(post)                       # 0,..,0,1,2,3,...
+  )
+
+# ----------------------------------------------------------------------------
+# Modell + Newey-West-HAC-Standardfehler (lag = 4 für Quartalsdaten)
+# ----------------------------------------------------------------------------
+mod_its  <- lm(share_clean_pct ~ time + post + trend, data = its_data)
+
+nw_vcov  <- NeweyWest(mod_its, lag = 4, prewhite = FALSE, adjust = TRUE)
+hac_test <- coeftest(mod_its, vcov. = nw_vcov)
+
+cat("\n=== ITS-KOEFFIZIENTEN (Newey-West HAC, lag=4) ===\n")
+print(hac_test)
+
+# ----------------------------------------------------------------------------
+# Interpretierbare Größen ableiten
+# ----------------------------------------------------------------------------
+b <- coef(mod_its)
+cat(sprintf("\nPre-Slope (pp/Quartal):        %+.3f", b["time"]))
+cat(sprintf("\nLevel-Sprung am Knot (pp):      %+.3f", b["post"]))
+cat(sprintf("\nSlope-Änderung (pp/Quartal):    %+.3f", b["trend"]))
+cat(sprintf("\nPost-Slope (pp/Quartal):        %+.3f\n", b["time"] + b["trend"]))
+
+# ----------------------------------------------------------------------------
+# Kumulierter Effekt + HAC-Konfidenzintervall an einem beliebigen Post-Quartal
+# Effekt(k) = b_post + b_trend * k   (k = Quartale seit Knot)
+# ----------------------------------------------------------------------------
+effekt_bei <- function(k, model = mod_its, V = nw_vcov) {
+  est <- coef(model)["post"] + coef(model)["trend"] * k
+  L   <- c("(Intercept)" = 0, time = 0, post = 1, trend = k)   # Linearkombination
+  se  <- sqrt(as.numeric(t(L) %*% V %*% L))
+  c(effekt = est, se = se, ci_low = est - 1.96*se, ci_high = est + 1.96*se)
+}
+
+k_ende <- max(its_data$trend)   # letztes Quartal (Q4 2025)
+cat(sprintf("\n=== KUMULIERTER EFFEKT bei Q4 2025 (k=%d) ===\n", k_ende))
+print(round(effekt_bei(k_ende), 3))
+```
+```{r}
+quartal_label <- function(x) {
+  jahr <- floor(x); q <- round((x - jahr) * 4) + 1; paste0(jahr, " Q", q)
+}
+
+its_data <- its_data %>%
+  mutate(
+    fitted_obs     = predict(mod_its),
+    # Kontrafaktual: nur Intercept + Pre-Slope, in die Post-Periode verlängert
+    counterfactual = b["(Intercept)"] + b["time"] * time
+  )
+
+ggplot(its_data, aes(x = quartal)) +
+  annotate("rect", xmin = cutoff_gesetz, xmax = knot_time,
+           ymin = -Inf, ymax = Inf, fill = "grey75", alpha = 0.20) +
+
+  geom_point(aes(y = share_clean_pct), size = 2, color = "grey25") +
+
+  # Segmentierte Anpassung (pre und post getrennt zeichnen)
+  geom_line(data = filter(its_data, post == 0), aes(y = fitted_obs),
+            color = "#0072B2", linewidth = 1) +
+  geom_line(data = filter(its_data, post == 1), aes(y = fitted_obs),
+            color = "#0072B2", linewidth = 1) +
+
+  # Kontrafaktual (Pre-Trend extrapoliert) – nur im Post-Bereich
+  geom_line(data = filter(its_data, post == 1), aes(y = counterfactual),
+            color = "#D55E00", linewidth = 0.9, linetype = "dashed") +
+
+  geom_vline(xintercept = cutoff_gesetz, linetype = "dotted",
+             color = "#D55E00", linewidth = 0.8) +
+  geom_vline(xintercept = knot_time, linetype = "dashed",
+             color = "#0072B2", linewidth = 0.9) +
+
+  annotate("text", x = cutoff_gesetz, y = Inf, label = "Inkrafttreten\n(Aug 2021)",
+           color = "#D55E00", hjust = 1.08, vjust = 1.4, size = 3, lineheight = 0.9) +
+  annotate("text", x = knot_time, y = Inf, label = "Knot / Wirkungseintritt\n(Q3 2022)",
+           color = "#0072B2", hjust = -0.06, vjust = 1.4, size = 3, lineheight = 0.9) +
+
+  scale_x_continuous(breaks = sort(unique(its_data$quartal)), labels = quartal_label) +
+  scale_y_continuous(labels = function(x) paste0(x, " %")) +
+  labs(title = "Segmented Regression (ITS): Anteil sauberer öffentlicher Pkw",
+       subtitle = "blau = Modellanpassung · orange gestrichelt = kontrafaktische Pre-Trend-Extrapolation",
+       x = "Quartal", y = "Anteil sauber (BEV + FCEV)",
+       caption = "Naive Spezifikation – Effekt als Obergrenze zu lesen") +
+  theme_minimal(base_size = 11) +
+  theme(axis.text.x = element_text(angle = 45, hjust = 1),
+        plot.title = element_text(face = "bold"), panel.grid.minor = element_blank())
+```
+
+```{r}
+library(stargazer)
+
+# ----------------------------------------------------------------------------
+# HAC-Größen aus dem coeftest extrahieren und an stargazer übergeben
+# ----------------------------------------------------------------------------
+hac_se <- hac_test[, "Std. Error"]   # Newey-West-Standardfehler
+hac_p  <- hac_test[, "Pr(>|t|)"]     # zugehörige p-Werte
+
+stargazer(
+  mod_its,
+  type          = "text",            # "text" für Konsole; "latex"/"html" für Bericht
+  se            = list(hac_se),
+  p             = list(hac_p),
+  title         = "ITS-Schätzung: Anteil sauberer öffentlicher Pkw (BEV + FCEV)",
+  dep.var.labels = "Anteil sauber (%)",
+  covariate.labels = c(
+    "Pre-Slope (time)",
+    "Level-Sprung (post)",
+    "Slope-Änderung (trend)",
+    "Konstante"
+  ),
+  digits        = 3,
+  notes         = "Newey-West HAC-Standardfehler (lag = 4) in Klammern.",
+  notes.align   = "l"
+)
+
+
+cat("\n--- Abgeleitete Größen (nicht in stargazer-Tabelle) ---\n")
+cat(sprintf("Post-Slope  = Pre-Slope + Slope-Änderung = %.3f pp/Quartal\n",
+            b["time"] + b["trend"]))
+eff <- effekt_bei(max(its_data$trend))
+cat(sprintf("Kum. Effekt Q4 2025 = %.2f pp  [95%%-KI: %.2f; %.2f]\n",
+            eff["effekt"], eff["ci_low"], eff["ci_high"]))
+```
+
+
+## 4. Statistische SChlussvalidität
+
+# 4.1 Autokorrelation
+
+```{r}
+library(sandwich)
+library(lmtest)
+
+# ----------------------------------------------------------------------------
+# 1. ACF / PACF der Residuen
+# ----------------------------------------------------------------------------
+res <- residuals(mod_its)
+
+par(mfrow = c(1, 2))
+acf(res,  main = "ACF der Residuen",  lag.max = 16)
+pacf(res, main = "PACF der Residuen", lag.max = 16)
+par(mfrow = c(1, 1))
+
+# ----------------------------------------------------------------------------
+# 2. Formaler Test auf Autokorrelation (Breusch-Godfrey, bis lag 4)
+# ----------------------------------------------------------------------------
+cat("\n=== Breusch-Godfrey-Test (H0: keine Autokorrelation) ===\n")
+print(bgtest(mod_its, order = 4))
+
+# Durbin-Watson als schnelle AR(1)-Indikation
+cat("\n=== Durbin-Watson (AR(1)-Indikation) ===\n")
+print(dwtest(mod_its))
+
+# ----------------------------------------------------------------------------
+# 3. Lag-Robustheit: t-Wert der Slope-Änderung über verschiedene HAC-Lags
+# ----------------------------------------------------------------------------
+cat("\n=== t-Wert der Slope-Änderung (trend) über HAC-Lags ===\n")
+for (L in c(0, 1, 2, 3, 4, 6, 8, 10)) {
+  if (L == 0) {
+    V <- vcovHC(mod_its, type = "HC1")          # nur Heteroskedastie, keine Autokorr.
+    tag <- "HC1 (kein AR)"
+  } else {
+    V <- NeweyWest(mod_its, lag = L, prewhite = FALSE, adjust = TRUE)
+    tag <- sprintf("NW lag=%d", L)
+  }
+  tval <- coef(mod_its)["trend"] / sqrt(V["trend", "trend"])
+  pval <- 2 * pt(-abs(tval), df = mod_its$df.residual)
+  cat(sprintf("%-14s  trend: t = %5.2f,  p = %.4f\n", tag, tval, pval))
+}
+```
+```{r}
+library(tidyverse)
+
+its_data <- its_data %>%
+  mutate(
+    fitted = predict(mod_its),
+    resid  = residuals(mod_its)
+  )
+
+quartal_label <- function(x) {
+  jahr <- floor(x); q <- round((x - jahr) * 4) + 1; paste0(jahr, " Q", q)
+}
+knot_time <- 2022.5
+
+# ----------------------------------------------------------------------------
+# PLOT A: Residuen als vertikale Abstände von der Modellanpassung
+#   Jede rote Linie = ein Fehlerterm εᵢ (Abstand Beobachtung -> Gerade)
+# ----------------------------------------------------------------------------
+ggplot(its_data, aes(x = quartal)) +
+  geom_vline(xintercept = knot_time, linetype = "dashed",
+             color = "#0072B2", linewidth = 0.8) +
+  # die Residuen als Strecken
+  geom_segment(aes(xend = quartal, y = fitted, yend = share_clean_pct),
+               color = "#D55E00", linewidth = 0.6, alpha = 0.8) +
+  # Modellanpassung (zwei Segmente)
+  geom_line(data = filter(its_data, post == 0), aes(y = fitted),
+            color = "#0072B2", linewidth = 1) +
+  geom_line(data = filter(its_data, post == 1), aes(y = fitted),
+            color = "#0072B2", linewidth = 1) +
+  geom_point(aes(y = share_clean_pct), size = 2, color = "grey20") +
+  scale_x_continuous(breaks = sort(unique(its_data$quartal)), labels = quartal_label) +
+  scale_y_continuous(labels = function(x) paste0(x, " %")) +
+  labs(title = "Residuen als vertikale Abstände von der Regressionsgeraden",
+       subtitle = "Jede orange Strecke ist ein Fehlerterm εᵢ (Beobachtung − Modellvorhersage)",
+       x = "Quartal", y = "Anteil sauber (BEV + FCEV)") +
+  theme_minimal(base_size = 11) +
+  theme(axis.text.x = element_text(angle = 45, hjust = 1),
+        plot.title = element_text(face = "bold"), panel.grid.minor = element_blank())
+
+# ----------------------------------------------------------------------------
+# PLOT B: Residuen über die Zeit – HIER wird Autokorrelation sichtbar
+#   Folgen aufeinander Punkte derselben Seite? -> positive Autokorrelation
+#   Springt es Zackzack über null? -> negative Autokorrelation
+# ----------------------------------------------------------------------------
+ggplot(its_data, aes(x = quartal, y = resid)) +
+  geom_hline(yintercept = 0, color = "grey40") +
+  geom_vline(xintercept = knot_time, linetype = "dashed",
+             color = "#0072B2", linewidth = 0.8) +
+  geom_line(color = "grey60", linewidth = 0.5) +
+  geom_point(aes(color = resid > 0), size = 2.4) +
+  scale_color_manual(values = c("TRUE" = "#0072B2", "FALSE" = "#D55E00"),
+                     labels = c("TRUE" = "über Modell", "FALSE" = "unter Modell"),
+                     name = NULL) +
+  scale_x_continuous(breaks = sort(unique(its_data$quartal)), labels = quartal_label) +
+  scale_y_continuous(labels = function(x) paste0(x, " pp")) +
+  labs(title = "Residuen über die Zeit",
+       subtitle = "Zackzack-Muster über null = negative Autokorrelation (gutartig); lange gleichfarbige Folgen = positive",
+       x = "Quartal", y = "Residuum (pp)") +
+  theme_minimal(base_size = 11) +
+  theme(axis.text.x = element_text(angle = 45, hjust = 1),
+        plot.title = element_text(face = "bold"), panel.grid.minor = element_blank(),
+        legend.position = "bottom")
+```
+```{r}
+library(modelsummary)
+
+# HAC-Vcov je Modell als Liste (modelsummary rechnet SEs/p daraus selbst)
+vcov_list <- list(
+  nw_vcov,
+  NeweyWest(mod_wls,  lag = 4, prewhite = FALSE, adjust = TRUE),
+  NeweyWest(mod_trim, lag = 4, prewhite = FALSE, adjust = TRUE)
+)
+
+models <- list("Haupt (OLS)" = mod_its,
+               "WLS (n_gesamt)" = mod_wls,
+               "Ohne 3 Extrem" = mod_trim)
+
+# Zusatzzeilen
+rows <- tibble::tribble(
+  ~term,                    ~`Haupt (OLS)`,        ~`WLS (n_gesamt)`,     ~`Ohne 3 Extrem`,
+  "Post-Slope (pp/Q)",      sprintf("%.2f", ps[1]), sprintf("%.2f", ps[2]), sprintf("%.2f", ps[3]),
+  "Kum. Effekt Q4'25 (pp)", sprintf("%.2f", ke[1]), sprintf("%.2f", ke[2]), sprintf("%.2f", ke[3])
+)
+attr(rows, "position") <- c(9, 10)
+
+modelsummary(
+  models,
+  vcov      = vcov_list,
+  coef_rename = c("time" = "Pre-Slope (time)", "post" = "Level-Sprung (post)",
+                  "trend" = "Slope-Aenderung (trend)", "(Intercept)" = "Konstante"),
+  gof_map   = c("nobs", "r.squared"),
+  add_rows  = rows,
+  stars     = c('*' = .05, '**' = .01, '***' = .001),
+  title     = "ITS-Robustheitsvergleich (Newey-West HAC, lag=4)",
+  notes     = "Post-Slope = time + trend. Kumulierter Effekt bei k=14."
+)
+
+```
+
+# 4.2 Heteroskedastizität
+
+```{r}
+library(tidyverse)
+library(lmtest)
+
+its_data <- its_data %>%
+  mutate(
+    fitted  = predict(mod_its),
+    .resid  = residuals(mod_its),
+    std_res = rstandard(mod_its)   # standardisierte Residuen (wie bei Milic)
+  )
+knot_time <- 2022.5
+
+# ============================================================================
+# PLOT A: Residuen vs. Fitted (Milics Standard-Diagnoseplot, Folie 18/20)
+#   Trichterform / wachsende Streuung nach rechts = Heteroskedastizität
+# ============================================================================
+ggplot(its_data, aes(x = fitted, y = .resid, color = factor(post))) +
+  geom_hline(yintercept = 0, color = "grey40") +
+  geom_point(size = 2.6) +
+  geom_smooth(aes(group = 1), method = "loess", se = FALSE,
+              color = "grey50", linewidth = 0.6, linetype = "dashed") +
+  scale_color_manual(values = c("0" = "#0072B2", "1" = "#D55E00"),
+                     labels = c("0" = "Pre (vor Knot)", "1" = "Post (nach Knot)"),
+                     name = NULL) +
+  scale_y_continuous(labels = function(x) paste0(x, " pp")) +
+  scale_x_continuous(labels = function(x) paste0(x, " %")) +
+  labs(title = "Residuen vs. Fitted Values",
+       subtitle = "Streuung wächst mit den vorhergesagten Werten → Heteroskedastizität",
+       x = "Vorhergesagter Anteil (Fitted)", y = "Residuum") +
+  theme_minimal(base_size = 11) +
+  theme(plot.title = element_text(face = "bold"),
+        panel.grid.minor = element_blank(), legend.position = "bottom")
+
+# ============================================================================
+# PLOT B: Scale-Location-Plot (Wurzel der |standardisierten Residuen|)
+#   Steigende Linie = Varianz wächst systematisch. Der klassische Heteroskedastie-Plot.
+# ============================================================================
+ggplot(its_data, aes(x = fitted, y = sqrt(abs(std_res)))) +
+  geom_point(aes(color = factor(post)), size = 2.6) +
+  geom_smooth(method = "loess", se = FALSE, color = "#D55E00", linewidth = 0.8) +
+  scale_color_manual(values = c("0" = "#0072B2", "1" = "#D55E00"),
+                     labels = c("0" = "Pre", "1" = "Post"), name = NULL) +
+  scale_x_continuous(labels = function(x) paste0(x, " %")) +
+  labs(title = "Scale-Location-Plot",
+       subtitle = "√|standardisierte Residuen| gegen Fitted · steigende Linie = wachsende Varianz",
+       x = "Vorhergesagter Anteil (Fitted)", y = expression(sqrt("|std. Residuum|"))) +
+  theme_minimal(base_size = 11) +
+  theme(plot.title = element_text(face = "bold"),
+        panel.grid.minor = element_blank(), legend.position = "bottom")
+
+# ============================================================================
+# PLOT C: Residuen-Varianz Pre vs. Post – die "10x"-Faustregel von Fox/Gujarati
+#   (Milic Folie 13: Besorgnis ab Faktor ~10 zwischen größter und kleinster Varianz)
+# ============================================================================
+var_vergleich <- its_data %>%
+  group_by(Phase = if_else(post == 1, "Post (nach Knot)", "Pre (vor Knot)")) %>%
+  summarise(varianz = var(.resid), sd = sd(.resid), n = n(), .groups = "drop")
+
+cat("=== Residuen-Varianz Pre vs. Post ===\n")
+print(var_vergleich)
+cat(sprintf("\nVarianz-Verhältnis Post/Pre: %.1f-fach\n",
+            var_vergleich$varianz[1] / var_vergleich$varianz[2]))
+cat("(Fox/Gujarati-Faustregel: Besorgnis ab ~10-fach)\n")
+
+ggplot(its_data, aes(x = if_else(post==1,"Post","Pre"), y = .resid,
+                     fill = factor(post))) +
+  geom_boxplot(width = 0.5, alpha = 0.6, outlier.shape = NA) +
+  geom_jitter(width = 0.12, size = 2, alpha = 0.7, aes(color = factor(post))) +
+  geom_hline(yintercept = 0, linetype = "dashed", color = "grey40") +
+  scale_fill_manual(values = c("0"="#0072B2","1"="#D55E00"), guide = "none") +
+  scale_color_manual(values = c("0"="#0072B2","1"="#D55E00"), guide = "none") +
+  scale_y_continuous(labels = function(x) paste0(x, " pp")) +
+  labs(title = "Residuen-Streuung: Pre vs. Post",
+       subtitle = "Sichtbar größere Streuung nach dem Knot",
+       x = NULL, y = "Residuum") +
+  theme_minimal(base_size = 11) +
+  theme(plot.title = element_text(face = "bold"), panel.grid.minor = element_blank())
+
+# ============================================================================
+# PLOT D: WLS-WIRKUNG – OLS- vs. WLS-Residuen nebeneinander
+#   Zeigt, wie die Gewichtung die großen Post-Residuen "herunterzieht"
+# ============================================================================
+its_data <- its_data %>%
+  mutate(.resid_wls = residuals(mod_wls))
+
+its_data %>%
+  select(quartal, post, OLS = .resid, WLS = .resid_wls) %>%
+  pivot_longer(c(OLS, WLS), names_to = "Verfahren", values_to = "residuum") %>%
+  ggplot(aes(x = quartal, y = residuum, color = Verfahren)) +
+  geom_hline(yintercept = 0, color = "grey40") +
+  geom_vline(xintercept = knot_time, linetype = "dashed", color = "grey50") +
+  geom_line(alpha = 0.5) + geom_point(size = 1.8) +
+  scale_color_manual(values = c("OLS" = "#0072B2", "WLS" = "#D55E00")) +
+  scale_y_continuous(labels = function(x) paste0(x, " pp")) +
+  labs(title = "OLS- vs. WLS-Residuen über die Zeit",
+       subtitle = "WLS wertet verrauschte (kleine) Quartale ab → andere Residuenstruktur",
+       x = "Quartal", y = "Residuum", color = NULL) +
+  theme_minimal(base_size = 11) +
+  theme(plot.title = element_text(face = "bold"),
+        panel.grid.minor = element_blank(), legend.position = "bottom")
+```
+
+# 5. Interne Validität
+
+## 5.1 Säkularer Trend
+### 5.1.1 Funktionsform-Spezfikiation
+
+
+```{r}
+library(tidyverse)
+library(sandwich)
+library(lmtest)
+
+knot_time <- 2022.5
+
+# ============================================================================
+# VARIANTE 1: Quadratischer Pre-Trend (time²)
+#   Erlaubt der Pre-Periode eine Beschleunigung; post wie gehabt.
+#   ACHTUNG: time² läuft durch -> Kontrafaktual ist die quadratische Extrapolation.
+# ============================================================================
+its_data <- its_data %>%
+  mutate(time2 = time^2)
+
+mod_quad <- lm(share_clean_pct ~ time + time2 + post + trend, data = its_data)
+V_quad   <- NeweyWest(mod_quad, lag = 4, prewhite = FALSE, adjust = TRUE)
+test_quad <- coeftest(mod_quad, vcov. = V_quad)
+
+cat("=== VARIANTE 1: Quadratischer Trend ===\n")
+print(test_quad)
+
+# ============================================================================
+# VARIANTE 2: Logistische Form (Logit-Transformation des Outcomes)
+#   Modelliert Technologiediffusion mit eingebauter Sättigung.
+#   Outcome wird auf Logit-Skala linear-segmentiert geschätzt.
+# ============================================================================
+its_data <- its_data %>%
+  mutate(
+    share      = n_sauber / n_gesamt,
+    share_adj  = pmin(pmax(share, 0.001), 0.999),
+    logit_y    = log(share_adj / (1 - share_adj))
+  )
+
+mod_logit <- lm(logit_y ~ time + post + trend, data = its_data)
+V_logit   <- NeweyWest(mod_logit, lag = 4, prewhite = FALSE, adjust = TRUE)
+test_logit <- coeftest(mod_logit, vcov. = V_logit)
+
+cat("\n=== VARIANTE 2: Logistische Form (Logit-Outcome) ===\n")
+print(test_logit)
+
+# ============================================================================
+# EINHEITLICHES EFFEKTMASS: kumulierter Effekt in pp bei Q4 2025
+# = beobachteter Fitted-Wert  −  kontrafaktischer Wert (Pre-Trend extrapoliert)
+# Für jedes Modell auf der PROZENT-Skala, damit vergleichbar.
+# ============================================================================
+k_ende    <- max(its_data$trend)
+t_ende    <- max(its_data$time)
+
+# --- linear (Hauptmodell) ---
+b_lin <- coef(mod_its)
+eff_lin <- b_lin["post"] + b_lin["trend"] * k_ende
+
+# --- quadratisch: Kontrafaktual nutzt time UND time2, Effekt = post + trend*k ---
+b_q <- coef(mod_quad)
+eff_quad <- b_q["post"] + b_q["trend"] * k_ende
+# (post/trend messen weiterhin die Abweichung vom quadratischen Pre-Pfad)
+
+# --- logistisch: auf Logit-Skala rechnen, dann auf pp zurücktransformieren ---
+b_l <- coef(mod_logit)
+# beobachteter Logit-Fit am Ende:
+logit_obs  <- b_l["(Intercept)"] + b_l["time"]*t_ende + b_l["post"] + b_l["trend"]*k_ende
+# kontrafaktischer Logit (nur Pre-Trend):
+logit_cf   <- b_l["(Intercept)"] + b_l["time"]*t_ende
+# zurück auf Anteil und Differenz in pp:
+inv_logit  <- function(z) 1/(1+exp(-z))
+eff_logit  <- (inv_logit(logit_obs) - inv_logit(logit_cf)) * 100
+
+vergleich_form <- tibble(
+  Funktionsform = c("Linear (Haupt)", "Quadratisch (time²)", "Logistisch (Logit)"),
+  `Kum. Effekt Q4'25 (pp)` = c(eff_lin, eff_quad, eff_logit)
+)
+
+cat("\n=== FUNKTIONSFORM-ROBUSTHEITSBAND ===\n")
+print(as.data.frame(vergleich_form), digits = 3)
+
+quartal_label <- function(x){ j<-floor(x); q<-round((x-j)*4)+1; paste0(j," Q",q) }
+
+# Fitted + Kontrafaktuale je Modell auf Prozent-Skala
+its_plot <- its_data %>%
+  mutate(
+    cf_lin  = b_lin["(Intercept)"] + b_lin["time"]*time,
+    cf_quad = b_q["(Intercept)"]   + b_q["time"]*time + b_q["time2"]*time2,
+    cf_log  = inv_logit(b_l["(Intercept)"] + b_l["time"]*time) * 100
+  )
+
+ggplot(its_plot, aes(x = quartal)) +
+  annotate("rect", xmin = 2021+7/12, xmax = knot_time,
+           ymin=-Inf, ymax=Inf, fill="grey75", alpha=0.2) +
+  geom_point(aes(y = share_clean_pct), color="grey25", size=2) +
+  geom_vline(xintercept = knot_time, linetype="dashed", color="#0072B2") +
+  # drei Kontrafaktuale, nur im Post-Bereich
+  geom_line(data=filter(its_plot,post==1), aes(y=cf_lin,  color="Linear"),     linewidth=0.9, linetype="dashed") +
+  geom_line(data=filter(its_plot,post==1), aes(y=cf_quad, color="Quadratisch"),linewidth=0.9, linetype="dashed") +
+  geom_line(data=filter(its_plot,post==1), aes(y=cf_log,  color="Logistisch"), linewidth=0.9, linetype="dashed") +
+  scale_color_manual(values=c("Linear"="#D55E00","Quadratisch"="#009E73","Logistisch"="#CC79A7"), name="Kontrafaktual") +
+  scale_x_continuous(breaks=sort(unique(its_plot$quartal)), labels=quartal_label) +
+  scale_y_continuous(labels=function(x) paste0(x," %")) +
+  labs(title="Drei Kontrafaktuale im Vergleich",
+       subtitle="Je steiler das Kontrafaktual, desto kleiner der zugeschriebene Effekt",
+       x="Quartal", y="Anteil sauber (BEV + FCEV)") +
+  theme_minimal(base_size=11) +
+  theme(axis.text.x=element_text(angle=45,hjust=1), plot.title=element_text(face="bold"),
+        panel.grid.minor=element_blank(), legend.position="bottom")
+
+```
+
+```{r}
+library(modelsummary)
+
+# HAC-Vcov je Modell
+vcov_form <- list(
+  nw_vcov,      # linear (Hauptmodell)
+  V_quad,       # quadratisch
+  V_logit       # logistisch (Logit-Skala!)
+)
+
+models_form <- list(
+  "Linear (Haupt)"      = mod_its,
+  "Quadratisch (t²)"    = mod_quad,
+  "Logistisch (Logit)"  = mod_logit
+)
+
+# Einheitlicher kumulierter Effekt in pp (aus dem vorigen Block: eff_lin/quad/logit)
+zusatz <- tibble::tribble(
+  ~term,                       ~`Linear (Haupt)`,        ~`Quadratisch (t²)`,      ~`Logistisch (Logit)`,
+  "Kum. Effekt Q4'25 (pp)",    sprintf("%.2f", eff_lin), sprintf("%.2f", eff_quad), sprintf("%.2f", eff_logit)
+)
+attr(zusatz, "position") <- 11
+
+modelsummary(
+  models_form,
+  vcov        = vcov_form,
+  coef_rename = c("time"  = "Pre-Slope (time)",
+                  "time2" = "Pre-Krümmung (time²)",
+                  "post"  = "Level-Sprung (post)",
+                  "trend" = "Slope-Änderung (trend)",
+                  "(Intercept)" = "Konstante"),
+  gof_map     = c("nobs", "r.squared"),
+  add_rows    = zusatz,
+  stars       = c('*' = .05, '**' = .01, '***' = .001),
+  title       = "Funktionsform-Robustheitsband (Newey-West HAC, lag=4)",
+  notes       = c("Linear & quadratisch: Outcome in Prozentpunkten.",
+                  "Logistisch: Koeffizienten auf Logit-Skala – NICHT direkt mit den anderen vergleichbar.",
+                  "Vergleichbar ist nur der kumulierte Effekt in pp (rücktransformiert).")
+)
+```
+
+#### 5.1.2 Pre-Trend-Analyse         
+```{r}
+library(tidyverse)
+library(sandwich)
+library(lmtest)
+library(modelsummary)
+
+knot_time <- 2022.5
+k_ende    <- 14   # Quartale Knot -> Q4 2025 (bleibt konstant über alle Fenster)
+quartal_label <- function(x){ j<-floor(x); q<-round((x-j)*4)+1; paste0(j," Q",q) }
+
+# ============================================================================
+# HELFER: schätzt ITS auf einem Pre-Fenster ab Startjahr s (Post bleibt voll)
+# ============================================================================
+fit_window <- function(s) {
+  d <- kba_its_bund_pkw %>%
+    filter(quartal >= s) %>%
+    arrange(quartal) %>%
+    mutate(
+      time  = row_number(),                       # Zeitindex NEU ab Fensterbeginn
+      post  = if_else(quartal >= knot_time, 1L, 0L),
+      trend = cumsum(post)
+    )
+  m  <- lm(share_clean_pct ~ time + post + trend, data = d)
+  V  <- NeweyWest(m, lag = 4, prewhite = FALSE, adjust = TRUE)
+  list(model = m, vcov = V, data = d, start = s)
+}
+
+startjahre <- c(2017, 2018, 2019, 2020)
+fits <- map(startjahre, fit_window)
+names(fits) <- paste0("ab ", startjahre)
+
+# ============================================================================
+# KENNZAHLEN je Fenster (Pre-Slope, Slope-Änderung, kum. Effekt + HAC-CI)
+# ============================================================================
+kennzahlen <- map_dfr(fits, function(f) {
+  b  <- coef(f$model); V <- f$vcov
+  # kum. Effekt = post + trend*k  ; SE via Linearkombination L
+  L  <- c("(Intercept)"=0, time=0, post=1, trend=k_ende)
+  eff <- as.numeric(b["post"] + b["trend"]*k_ende)
+  se  <- sqrt(as.numeric(t(L) %*% V %*% L))
+  tibble(
+    Fenster      = paste0("ab ", f$start),
+    n_pre        = sum(f$data$post == 0),
+    pre_slope    = b["time"],
+    slope_change = b["trend"],
+    slope_t      = b["trend"]/sqrt(V["trend","trend"]),
+    kum_effekt   = eff,
+    ci_low       = eff - 1.96*se,
+    ci_high      = eff + 1.96*se
+  )
+})
+cat("\n=== KENNZAHLEN JE PRE-FENSTER ===\n")
+print(as.data.frame(kennzahlen), digits = 3)
+
+# ============================================================================
+# REGRESSIONSTABELLE (modelsummary)
+# ============================================================================
+models   <- map(fits, "model")
+vcovs    <- map(fits, "vcov")
+
+zusatz <- tibble::tribble(
+  ~term,
+  "Pre-Slope (pp/Q)",
+  "Kum. Effekt Q4'25 (pp)",
+  "Pre-Beobachtungen"
+)
+for (i in seq_along(fits)) {
+  kz <- kennzahlen[i, ]
+  zusatz[[names(fits)[i]]] <- c(
+    sprintf("%.2f", kz$pre_slope),
+    sprintf("%.2f", kz$kum_effekt),
+    sprintf("%d",  kz$n_pre)
+  )
+}
+attr(zusatz, "position") <- c(9, 10, 11)
+
+modelsummary(
+  models,
+  vcov        = vcovs,
+  coef_rename = c("time"="Pre-Slope (time)", "post"="Level-Sprung (post)",
+                  "trend"="Slope-Änderung (trend)", "(Intercept)"="Konstante"),
+  gof_map     = c("nobs", "r.squared"),
+  add_rows    = zusatz,
+  stars       = c('*'=.05,'**'=.01,'***'=.001),
+  title       = "Pre-Fenster-Sensitivität: ITS mit variierendem Startjahr (HAC, lag=4)",
+  notes       = c("Knot fix bei Q3 2022, Post-Periode fix bis Q4 2025.",
+                  "Nur der Beginn der Pre-Periode variiert.")
+)
+
+# ============================================================================
+# EINZELPLOT je Fenster: Daten + segmentierte Anpassung + Kontrafaktual
+# ============================================================================
+plot_window <- function(f) {
+  b <- coef(f$model)
+  d <- f$data %>%
+    mutate(
+      fitted = predict(f$model),
+      cf     = b["(Intercept)"] + b["time"]*time   # Pre-Trend extrapoliert
+    )
+  ggplot(d, aes(x = quartal)) +
+    annotate("rect", xmin = 2021+7/12, xmax = knot_time,
+             ymin=-Inf, ymax=Inf, fill="grey75", alpha=0.2) +
+    geom_point(aes(y = share_clean_pct), color="grey25", size=1.8) +
+    geom_line(data = filter(d, post==0), aes(y=fitted), color="#0072B2", linewidth=1) +
+    geom_line(data = filter(d, post==1), aes(y=fitted), color="#0072B2", linewidth=1) +
+    geom_line(data = filter(d, post==1), aes(y=cf), color="#D55E00",
+              linewidth=0.9, linetype="dashed") +
+    geom_vline(xintercept = knot_time, linetype="dashed", color="#0072B2", linewidth=0.7) +
+    scale_x_continuous(breaks = sort(unique(d$quartal)), labels = quartal_label) +
+    scale_y_continuous(labels = function(x) paste0(x," %")) +
+    labs(title = paste0("Pre-Fenster ", f$start, " – Q2 2022"),
+         subtitle = sprintf("Pre-Slope %.2f pp/Q · kum. Effekt %.1f pp",
+                            coef(f$model)["time"],
+                            coef(f$model)["post"]+coef(f$model)["trend"]*k_ende),
+         x="Quartal", y="Anteil sauber") +
+    theme_minimal(base_size=10) +
+    theme(axis.text.x=element_text(angle=45,hjust=1,size=7),
+          plot.title=element_text(face="bold"), panel.grid.minor=element_blank())
+}
+
+# Vier Einzelplots (einzeln aufrufen oder mit patchwork kombinieren)
+p1 <- plot_window(fits[[1]])
+p2 <- plot_window(fits[[2]])
+p3 <- plot_window(fits[[3]])
+p4 <- plot_window(fits[[4]])
+
+# Falls patchwork installiert: 2x2-Raster
+# library(patchwork); (p1 | p2) / (p3 | p4)
+print(p1); print(p2); print(p3); print(p4)
+
+# ============================================================================
+# ÜBERSICHTSPLOT A: alle Kontrafaktuale überlagert
+# ============================================================================
+cf_all <- map_dfr(fits, function(f){
+  b <- coef(f$model)
+  f$data %>% filter(post==1) %>%
+    mutate(cf = b["(Intercept)"] + b["time"]*time,
+           Fenster = paste0("ab ", f$start))
+})
+
+ggplot() +
+  annotate("rect", xmin = 2021+7/12, xmax = knot_time,
+           ymin=-Inf, ymax=Inf, fill="grey75", alpha=0.2) +
+  geom_point(data = kba_its_bund_pkw, aes(x=quartal, y=share_clean_pct),
+             color="grey30", size=1.8) +
+  geom_vline(xintercept = knot_time, linetype="dashed", color="grey40") +
+  geom_line(data = cf_all, aes(x=quartal, y=cf, color=Fenster), linewidth=0.9) +
+  scale_color_brewer(palette="Set1") +
+  scale_x_continuous(breaks = sort(unique(kba_its_bund_pkw$quartal)), labels = quartal_label) +
+  scale_y_continuous(labels = function(x) paste0(x," %")) +
+  labs(title="Kontrafaktuale je Pre-Fenster im Vergleich",
+       subtitle="Späterer Startpunkt → steileres Kontrafaktual → kleinerer zugeschriebener Effekt",
+       x="Quartal", y="Anteil sauber (BEV + FCEV)", color="Pre-Start") +
+  theme_minimal(base_size=11) +
+  theme(axis.text.x=element_text(angle=45,hjust=1), plot.title=element_text(face="bold"),
+        panel.grid.minor=element_blank(), legend.position="bottom")
+
+# ============================================================================
+# ÜBERSICHTSPLOT B: kumulierter Effekt mit 95%-HAC-CI je Fenster
+#   Zeigt die Kernaussage am direktesten: schrumpft der Effekt?
+# ============================================================================
+ggplot(kennzahlen, aes(x = Fenster, y = kum_effekt)) +
+  geom_hline(yintercept = 0, linetype="dashed", color="grey50") +
+  geom_errorbar(aes(ymin=ci_low, ymax=ci_high), width=0.15, color="#0072B2") +
+  geom_point(size=3, color="#0072B2") +
+  geom_text(aes(label=sprintf("%.1f pp", kum_effekt)), vjust=-1, size=3.2) +
+  scale_y_continuous(labels = function(x) paste0(x," pp")) +
+  labs(title="Kumulierter Effekt (Q4 2025) nach Pre-Fenster",
+       subtitle="Punkt = Schätzung, Balken = 95%-HAC-Konfidenzintervall",
+       x="Pre-Periode beginnt …", y="Kumulierter Effekt") +
+  theme_minimal(base_size=11) +
+  theme(plot.title=element_text(face="bold"), panel.grid.minor=element_blank())
+
+```
+
+
+
+
+
+```{r}
+library(tidyverse)
+library(sandwich)
+library(lmtest)
+library(modelsummary)
+
+quartal_label <- function(x){ j<-floor(x); q<-round((x-j)*4)+1; paste0(j," Q",q) }
+
+# ============================================================================
+# Daten NUR bis kurz vor echten Wirkungseintritt (unbehandelte Periode)
+# -> verhindert, dass die echte Post-Periode den Placebo-"Post"-Trend kontaminiert
+# ============================================================================
+echter_knot   <- 2022.5
+placebo_daten <- kba_its_bund_pkw %>%
+  filter(quartal < echter_knot) %>%      # nur unbehandelt: 2017 Q1 – 2022 Q2
+  arrange(quartal)
+
+placebo_knots <- c(2018.5, 2019.0, 2019.5, 2020.0)   # Q3'18, Q1'19, Q3'19, Q1'20
+
+# ============================================================================
+# HELFER: ITS mit Knot an Stelle k, geschätzt auf der unbehandelten Reihe
+# ============================================================================
+fit_placebo <- function(k, d = placebo_daten) {
+  d2 <- d %>%
+    mutate(time  = row_number(),
+           post  = if_else(quartal >= k, 1L, 0L),
+           trend = cumsum(post))
+  m <- lm(share_clean_pct ~ time + post + trend, data = d2)
+  V <- NeweyWest(m, lag = 4, prewhite = FALSE, adjust = TRUE)
+  ct <- coeftest(m, vcov. = V)
+  list(model = m, vcov = V,
+       trend_est = ct["trend","Estimate"],
+       trend_se  = ct["trend","Std. Error"],
+       trend_t   = ct["trend","t value"],
+       trend_p   = ct["trend","Pr(>|t|)"],
+       n_pre = sum(d2$post==0), n_post = sum(d2$post==1))
+}
+
+placebo_fits <- map(placebo_knots, fit_placebo)
+names(placebo_fits) <- quartal_label(placebo_knots)
+
+# ============================================================================
+# ECHTER KNOT zum Vergleich – auf der VOLLEN Reihe (wie im Hauptmodell)
+# ============================================================================
+echt <- {
+  d2 <- kba_its_bund_pkw %>% arrange(quartal) %>%
+    mutate(time=row_number(), post=if_else(quartal>=echter_knot,1L,0L), trend=cumsum(post))
+  m <- lm(share_clean_pct ~ time+post+trend, data=d2)
+  V <- NeweyWest(m, lag=4, prewhite=FALSE, adjust=TRUE)
+  ct <- coeftest(m, vcov.=V)
+  tibble(Knot="ECHT: Q3 2022", trend=ct["trend","Estimate"], se=ct["trend","Std. Error"],
+         t=ct["trend","t value"], p=ct["trend","Pr(>|t|)"])
+}
+
+# ============================================================================
+# ERGEBNISTABELLE: Slope-Änderung je Placebo-Knot vs. echter Knot
+# ============================================================================
+placebo_tab <- map_dfr(seq_along(placebo_fits), function(i){
+  f <- placebo_fits[[i]]
+  tibble(Knot = paste0("Placebo: ", names(placebo_fits)[i]),
+         trend = f$trend_est, se = f$trend_se, t = f$trend_t, p = f$trend_p)
+}) %>% bind_rows(echt)
+
+cat("\n=== SLOPE-ÄNDERUNG: PLACEBO-KNOTS vs. ECHTER KNOT ===\n")
+print(as.data.frame(placebo_tab), digits = 3)
+
+
+```
+```{r}
+# ============================================================================
+# PLOT A: Slope-Änderung je Knot mit 95%-CI – echter Knot hervorgehoben
+# ============================================================================
+plot_dat <- placebo_tab %>%
+  mutate(ci_low = trend - 1.96*se, ci_high = trend + 1.96*se,
+         typ = if_else(grepl("ECHT", Knot), "Echter Knot", "Placebo-Knot"),
+         Knot = factor(Knot, levels = Knot))
+
+ggplot(plot_dat, aes(x = Knot, y = trend, color = typ)) +
+  geom_hline(yintercept = 0, linetype = "dashed", color = "grey50") +
+  geom_errorbar(aes(ymin = ci_low, ymax = ci_high), width = 0.15) +
+  geom_point(size = 3.5) +
+  geom_text(aes(label = sprintf("%.2f", trend)), vjust = -1.2, size = 3, show.legend = FALSE) +
+  scale_color_manual(values = c("Echter Knot" = "#D55E00", "Placebo-Knot" = "#0072B2")) +
+  scale_y_continuous(labels = function(x) paste0(x, " pp")) +
+  labs(title = "Placebo-Knot-Test: Slope-Änderung an echten vs. falschen Zeitpunkten",
+       subtitle = "Sticht der echte Knot (orange) deutlich aus den Placebo-Knots (blau) heraus?",
+       x = NULL, y = "Slope-Änderung (pp/Quartal)", color = NULL) +
+  theme_minimal(base_size = 11) +
+  theme(axis.text.x = element_text(angle = 25, hjust = 1),
+        plot.title = element_text(face = "bold"),
+        panel.grid.minor = element_blank(), legend.position = "bottom")
+
+# ============================================================================
+# PLOT B: Einzelanpassungen je Placebo-Knot (zeigt, wo der Scheinknick sitzt)
+# ============================================================================
+seg_dat <- map_dfr(seq_along(placebo_knots), function(i){
+  k <- placebo_knots[i]; f <- placebo_fits[[i]]
+  placebo_daten %>%
+    mutate(time=row_number(), post=if_else(quartal>=k,1L,0L), trend=cumsum(post),
+           fitted = predict(f$model), Knot = paste0("Placebo-Knot ", quartal_label(k)))
+})
+
+ggplot(seg_dat, aes(x = quartal)) +
+  geom_point(aes(y = share_clean_pct), color = "grey30", size = 1.3) +
+  geom_line(data = filter(seg_dat, post==0), aes(y=fitted), color="#0072B2", linewidth=0.9) +
+  geom_line(data = filter(seg_dat, post==1), aes(y=fitted), color="#D55E00", linewidth=0.9) +
+  geom_vline(data = tibble(Knot = paste0("Placebo-Knot ", quartal_label(placebo_knots)),
+                           k = placebo_knots),
+             aes(xintercept = k), linetype="dashed", color="grey40") +
+  facet_wrap(~Knot) +
+  scale_x_continuous(breaks = seq(2017, 2022, 1)) +
+  scale_y_continuous(labels = function(x) paste0(x," %")) +
+  labs(title = "Placebo-Anpassungen: segmentierte Regression an falschen Knots",
+       subtitle = "Geschätzt nur auf unbehandelter Periode (2017 Q1 – 2022 Q2)",
+       x = "Jahr", y = "Anteil sauber (BEV + FCEV)") +
+  theme_minimal(base_size = 10) +
+  theme(plot.title = element_text(face="bold"), panel.grid.minor = element_blank())
+```
+```{r}
+library(tidyverse)
+library(patchwork)   # falls nicht installiert: install.packages("patchwork")
+
+quartal_label <- function(x){ j<-floor(x); q<-round((x-j)*4)+1; paste0(j," Q",q) }
+echter_knot <- 2022.5
+
+# ============================================================================
+# GRAFIK 1: Echter Knot allein – segmentierte Anpassung auf voller Reihe
+# ============================================================================
+echt_d <- kba_its_bund_pkw %>% arrange(quartal) %>%
+  mutate(time=row_number(), post=if_else(quartal>=echter_knot,1L,0L), trend=cumsum(post))
+echt_m <- lm(share_clean_pct ~ time+post+trend, data=echt_d)
+echt_d$fitted <- predict(echt_m)
+
+p_echt <- ggplot(echt_d, aes(x = quartal)) +
+  annotate("rect", xmin = 2021+7/12, xmax = echter_knot,
+           ymin=-Inf, ymax=Inf, fill="grey75", alpha=0.2) +
+  geom_point(aes(y = share_clean_pct), color="grey25", size=1.8) +
+  geom_line(data=filter(echt_d,post==0), aes(y=fitted), color="#0072B2", linewidth=1.1) +
+  geom_line(data=filter(echt_d,post==1), aes(y=fitted), color="#D55E00", linewidth=1.1) +
+  geom_vline(xintercept=echter_knot, linetype="dashed", color="#D55E00", linewidth=0.8) +
+  annotate("text", x=echter_knot, y=Inf, label="Echter Knot\nQ3 2022",
+           hjust=-0.05, vjust=1.3, size=3, color="#D55E00", lineheight=0.9) +
+  scale_x_continuous(breaks=seq(2017,2025,1)) +
+  scale_y_continuous(labels=function(x) paste0(x," %")) +
+  labs(title="Echter Knot (Q3 2022) – volle Reihe",
+       subtitle=sprintf("Slope-Änderung +%.2f pp/Q · blau = Pre-Trend, orange = Post-Trend",
+                        coef(echt_m)["trend"]),
+       x="Jahr", y="Anteil sauber (BEV + FCEV)") +
+  theme_minimal(base_size=11) +
+  theme(plot.title=element_text(face="bold"), panel.grid.minor=element_blank())
+
+print(p_echt)
+```
+```{r}
+# ============================================================================
+# GRAFIK 2: Alle 5 Knots nebeneinander (4 Placebo + 1 echt), einheitliche Skala
+# ============================================================================
+placebo_daten <- kba_its_bund_pkw %>% filter(quartal < echter_knot) %>% arrange(quartal)
+alle_knots    <- c(2018.5, 2019.0, 2019.5, 2020.0, echter_knot)
+
+# Helfer: Anpassung je Knot. Placebos auf unbehandelter Reihe, echt auf voller Reihe.
+build_seg <- function(k) {
+  d <- if (k == echter_knot) kba_its_bund_pkw else placebo_daten
+  d <- d %>% arrange(quartal) %>%
+    mutate(time=row_number(), post=if_else(quartal>=k,1L,0L), trend=cumsum(post))
+  m <- lm(share_clean_pct ~ time+post+trend, data=d)
+  d$fitted <- predict(m)
+  d$slope_change <- coef(m)["trend"]
+  d$Knot <- if (k == echter_knot)
+              sprintf("ECHT: Q3 2022  (Δ=+%.2f)", coef(m)["trend"])
+            else
+              sprintf("Placebo: %s  (Δ=+%.2f)", quartal_label(k), coef(m)["trend"])
+  d$knot_x <- k
+  d$ist_echt <- (k == echter_knot)
+  d
+}
+
+seg_alle <- map_dfr(alle_knots, build_seg)
+# Reihenfolge der Facetten festlegen (Placebos zuerst, echt zuletzt)
+seg_alle$Knot <- factor(seg_alle$Knot, levels = unique(seg_alle$Knot))
+
+ggplot(seg_alle, aes(x = quartal)) +
+  geom_point(aes(y = share_clean_pct), color="grey35", size=1.1, alpha=0.7) +
+  geom_line(data=filter(seg_alle,post==0), aes(y=fitted), color="#0072B2", linewidth=0.9) +
+  geom_line(data=filter(seg_alle,post==1), aes(y=fitted), color="#D55E00", linewidth=0.9) +
+  geom_vline(aes(xintercept = knot_x), linetype="dashed", color="grey40", linewidth=0.5) +
+  # echten Knot farblich hervorheben durch Hintergrund
+  geom_rect(data = distinct(seg_alle, Knot, ist_echt),
+            aes(fill = ist_echt), xmin=-Inf, xmax=Inf, ymin=-Inf, ymax=Inf, alpha=0.06,
+            inherit.aes = FALSE) +
+  scale_fill_manual(values = c("TRUE"="#D55E00","FALSE"="white"), guide="none") +
+  facet_wrap(~Knot, nrow = 1) +
+  scale_x_continuous(breaks=seq(2017,2025,2)) +
+  scale_y_continuous(labels=function(x) paste0(x," %")) +
+  labs(title="Alle Knots im Vergleich: Placebo vs. echt",
+       subtitle="Δ = geschätzte Slope-Änderung (pp/Q) · echter Knot (rechts) knickt sichtbar am stärksten",
+       x="Jahr", y="Anteil sauber (BEV + FCEV)",
+       caption="Placebo-Knots auf unbehandelter Reihe (2017–2022 Q2); echter Knot auf voller Reihe.") +
+  theme_minimal(base_size=10) +
+  theme(plot.title=element_text(face="bold"), panel.grid.minor=element_blank(),
+        axis.text.x=element_text(size=7), strip.text=element_text(size=8))
+```
+```{r}
+library(tidyverse)
+library(sandwich)
+library(lmtest)
+
+quartal_label <- function(x){ j<-floor(x); q<-round((x-j)*4)+1; paste0(j," Q",q) }
+echter_knot   <- 2022.5
+inkrafttreten <- 2021.5   # Q3 2021
+
+# ============================================================================
+# 1. ALLE testbaren Knots durchgehen (mit genug Daten auf beiden Seiten)
+#    Schätzung jeweils auf der Reihe BIS Q2 2022 (unbehandelt + Lag-Fenster),
+#    damit echte Post-Periode die Placebo-Schätzung nicht kontaminiert.
+#    Ausnahme: der echte Knot wird auf der vollen Reihe geschätzt.
+# ============================================================================
+basis_daten <- kba_its_bund_pkw %>% filter(quartal < echter_knot) %>% arrange(quartal)
+
+# Kandidaten-Knots: alle Quartale mit >=5 Punkten links und >=5 rechts innerhalb basis_daten
+alle_q <- sort(unique(basis_daten$quartal))
+kandidaten <- alle_q[ map_lgl(alle_q, function(k){
+  sum(basis_daten$quartal <  k) >= 5 & sum(basis_daten$quartal >= k) >= 5
+})]
+
+fit_knot <- function(k, d) {
+  d2 <- d %>% arrange(quartal) %>%
+    mutate(time=row_number(), post=if_else(quartal>=k,1L,0L), trend=cumsum(post))
+  m <- lm(share_clean_pct ~ time+post+trend, data=d2)
+  V <- NeweyWest(m, lag=4, prewhite=FALSE, adjust=TRUE)
+  ct <- coeftest(m, vcov.=V)
+  tibble(knot=k, trend=ct["trend","Estimate"], se=ct["trend","Std. Error"],
+         t=ct["trend","t value"], p=ct["trend","Pr(>|t|)"])
+}
+
+# Placebo-/Lag-Knots auf basis_daten
+perm_tab <- map_dfr(kandidaten, fit_knot, d = basis_daten)
+
+# Echter Knot auf voller Reihe
+echt_row <- fit_knot(echter_knot, kba_its_bund_pkw)
+
+# Zonen-Klassifikation
+perm_tab <- perm_tab %>%
+  mutate(zone = case_when(
+    knot <  inkrafttreten ~ "Echtes Placebo (prä Gesetz)",
+    knot >= inkrafttreten & knot < echter_knot ~ "Lag-Fenster (ambivalent)",
+    TRUE ~ "sonst"
+  ))
+echt_row <- echt_row %>% mutate(zone = "Echter Knot (Q3 2022)")
+
+alle_tab <- bind_rows(perm_tab, echt_row) %>%
+  mutate(label = quartal_label(knot))
+
+# ============================================================================
+# 2. PERMUTATIONS-INFERENZ: echter Wert gegen Verteilung der ECHTEN Placebos
+#    (nur die sauberen prä-Gesetz-Knots bilden die Nullverteilung!)
+# ============================================================================
+null_vert <- perm_tab %>% filter(zone == "Echtes Placebo (prä Gesetz)") %>% pull(trend)
+echt_wert <- echt_row$trend
+
+# Perzentil-Rang des echten Werts in der Nullverteilung
+perzentil <- mean(null_vert < echt_wert) * 100
+# "p-Wert" der Permutation: Anteil Placebos >= echtem Wert
+p_perm    <- mean(null_vert >= echt_wert)
+
+cat("=== PERMUTATIONS-INFERENZ ===\n")
+cat(sprintf("Echte Slope-Änderung:        +%.3f pp/Q\n", echt_wert))
+cat(sprintf("Placebo-Nullverteilung (n=%d): Bereich [%.3f, %.3f], Median %.3f\n",
+            length(null_vert), min(null_vert), max(null_vert), median(null_vert)))
+cat(sprintf("Perzentilrang des echten Werts: %.0f%%\n", perzentil))
+cat(sprintf("Permutations-p (Anteil Placebo >= echt): %.3f\n", p_perm))
+```
+```{r}
+# ============================================================================
+# PLOT A: Slope-Änderung über ALLE Knots im Zeitverlauf (die Kerngrafik)
+#   zeigt Nullverteilung (prä), Anstieg im Lag-Fenster, echten Knot
+# ============================================================================
+alle_tab <- alle_tab %>%
+  mutate(zone = factor(zone, levels = c("Echtes Placebo (prä Gesetz)",
+                                        "Lag-Fenster (ambivalent)",
+                                        "Echter Knot (Q3 2022)")))
+
+ggplot(alle_tab, aes(x = knot, y = trend, color = zone)) +
+  geom_hline(yintercept = 0, linetype="dashed", color="grey50") +
+  # Median der echten Placebos als Referenzband
+  geom_hline(yintercept = median(null_vert), linetype="dotted", color="#0072B2") +
+  geom_errorbar(aes(ymin = trend-1.96*se, ymax = trend+1.96*se), width=0.06, alpha=0.6) +
+  geom_point(size = 3) +
+  geom_vline(xintercept = inkrafttreten, linetype="dotted", color="grey40") +
+  geom_vline(xintercept = echter_knot,   linetype="dashed", color="#D55E00") +
+  annotate("text", x=inkrafttreten, y=Inf, label="Inkrafttreten\nQ3 2021",
+           hjust=1.05, vjust=1.3, size=2.8, color="grey40", lineheight=0.9) +
+  scale_color_manual(values = c("Echtes Placebo (prä Gesetz)"="#0072B2",
+                                "Lag-Fenster (ambivalent)"="#E69F00",
+                                "Echter Knot (Q3 2022)"="#D55E00")) +
+  scale_x_continuous(breaks = seq(2018, 2022.5, 0.5), labels = quartal_label) +
+  scale_y_continuous(labels = function(x) paste0(x," pp")) +
+  labs(title="Slope-Änderung über alle Knot-Positionen",
+       subtitle="Blau = echte Placebos (Nullverteilung) · gelb = Lag-Fenster · rot = echter Knot",
+       x="Knot-Position", y="Slope-Änderung (pp/Q)", color=NULL,
+       caption="Punktierte blaue Linie = Median der echten Placebos.") +
+  theme_minimal(base_size=11) +
+  theme(axis.text.x=element_text(angle=45,hjust=1), plot.title=element_text(face="bold"),
+        panel.grid.minor=element_blank(), legend.position="bottom")
+
+# ============================================================================
+# PLOT B: Histogramm/Verteilung der Placebo-Slopes + echter Wert als Linie
+#   die klassische Permutationstest-Darstellung
+# ============================================================================
+ggplot(tibble(trend = null_vert), aes(x = trend)) +
+  geom_dotplot(binwidth = 0.02, fill="#0072B2", color="white", dotsize=0.9) +
+  geom_vline(xintercept = echt_wert, color="#D55E00", linewidth=1.1) +
+  annotate("text", x = echt_wert, y = Inf,
+           label = sprintf("Echter Wert\n+%.2f pp/Q\n(Perzentil %.0f%%)", echt_wert, perzentil),
+           hjust = 1.1, vjust = 1.3, size = 3.2, color="#D55E00", lineheight=0.9) +
+  scale_x_continuous(labels = function(x) paste0(x," pp")) +
+  labs(title="Permutationstest: echter Effekt vs. Placebo-Nullverteilung",
+       subtitle=sprintf("Jeder Punkt = ein Placebo-Knot (n=%d) · rote Linie = echter Knot",
+                        length(null_vert)),
+       x="Slope-Änderung an Placebo-Knots (pp/Q)", y=NULL) +
+  theme_minimal(base_size=11) +
+  theme(plot.title=element_text(face="bold"), panel.grid.minor=element_blank(),
+        axis.text.y=element_blank())
+```
+```{r}
+library(tidyverse)
+library(sandwich)
+library(lmtest)
+
+quartal_label <- function(x){ j<-floor(x); q<-round((x-j)*4)+1; paste0(j," Q",q) }
+echter_knot   <- 2022.5
+inkrafttreten <- 2021.5   # Q3 2021
+
+# ============================================================================
+# Helfer: ITS mit Knot an Stelle k, geschätzt auf Datensatz d
+# ============================================================================
+fit_knot <- function(k, d) {
+  d2 <- d %>% arrange(quartal) %>%
+    mutate(time = row_number(),
+           post = if_else(quartal >= k, 1L, 0L),
+           trend = cumsum(post))
+  m  <- lm(share_clean_pct ~ time + post + trend, data = d2)
+  V  <- NeweyWest(m, lag = 4, prewhite = FALSE, adjust = TRUE)
+  ct <- coeftest(m, vcov. = V)
+  tibble(knot = k,
+         trend = ct["trend","Estimate"], se = ct["trend","Std. Error"],
+         t = ct["trend","t value"], p = ct["trend","Pr(>|t|)"])
+}
+
+# ============================================================================
+# 1. ECHTE PLACEBOS (prä Gesetz) – auf abgeschnittener Reihe (bis Q2 2022)
+#    Mindestens 5 Punkte links UND rechts innerhalb der abgeschnittenen Reihe.
+# ============================================================================
+basis_daten <- kba_its_bund_pkw %>% filter(quartal < echter_knot) %>% arrange(quartal)
+alle_q <- sort(unique(basis_daten$quartal))
+
+placebo_knots <- alle_q[ map_lgl(alle_q, function(k){
+  sum(basis_daten$quartal <  k) >= 5 &
+  sum(basis_daten$quartal >= k) >= 5 &
+  k < inkrafttreten                       # nur sauber prä Gesetz
+})]
+
+placebo_tab <- map_dfr(placebo_knots, fit_knot, d = basis_daten) %>%
+  mutate(zone = "Echtes Placebo (prä Gesetz)")
+
+# ============================================================================
+# 2. LAG-FENSTER-KNOTS (Q3 2021 – Q2 2022) – auf VOLLER Reihe
+#    (genug Post-Punkte; misst Knot-Variation rund um den Wirkungseintritt)
+# ============================================================================
+lag_knots <- c(2021.5, 2021.75, 2022.0, 2022.25)   # Q3'21, Q4'21, Q1'22, Q2'22
+lag_tab   <- map_dfr(lag_knots, fit_knot, d = kba_its_bund_pkw) %>%
+  mutate(zone = "Lag-Fenster (ambivalent)")
+
+# ============================================================================
+# 3. ECHTER KNOT (Q3 2022) – auf VOLLER Reihe
+# ============================================================================
+echt_tab <- fit_knot(echter_knot, kba_its_bund_pkw) %>%
+  mutate(zone = "Echter Knot (Q3 2022)")
+
+# ============================================================================
+# 4. ZUSAMMENFÜHREN
+# ============================================================================
+alle_tab <- bind_rows(placebo_tab, lag_tab, echt_tab) %>%
+  mutate(zone = factor(zone, levels = c("Echtes Placebo (prä Gesetz)",
+                                        "Lag-Fenster (ambivalent)",
+                                        "Echter Knot (Q3 2022)")),
+         label = quartal_label(knot))
+
+# Median der echten Placebos als Referenz
+null_median <- median(placebo_tab$trend)
+
+cat("\n=== SLOPE-ÄNDERUNG ÜBER ALLE KNOTS ===\n")
+print(as.data.frame(alle_tab %>% select(label, zone, trend, se, p)), digits = 3)
+
+# ============================================================================
+# 5. PLOT
+# ============================================================================
+ggplot(alle_tab, aes(x = knot, y = trend, color = zone)) +
+  geom_hline(yintercept = 0, linetype = "dashed", color = "grey50") +
+  geom_hline(yintercept = null_median, linetype = "dotted", color = "#0072B2") +
+  geom_errorbar(aes(ymin = trend - 1.96*se, ymax = trend + 1.96*se),
+                width = 0.05, alpha = 0.7) +
+  geom_point(size = 3) +
+  geom_vline(xintercept = inkrafttreten, linetype = "dotted", color = "grey40") +
+  geom_vline(xintercept = echter_knot,   linetype = "dashed", color = "#D55E00") +
+  annotate("text", x = inkrafttreten, y = Inf, label = "Inkrafttreten\nQ3 2021",
+           hjust = 1.05, vjust = 1.3, size = 2.8, color = "grey40", lineheight = 0.9) +
+  scale_color_manual(values = c("Echtes Placebo (prä Gesetz)" = "#0072B2",
+                                "Lag-Fenster (ambivalent)"     = "#E69F00",
+                                "Echter Knot (Q3 2022)"        = "#D55E00")) +
+  scale_x_continuous(breaks = sort(unique(alle_tab$knot)), labels = quartal_label) +
+  scale_y_continuous(labels = function(x) paste0(x, " pp")) +
+  labs(title = "Slope-Änderung über alle Knot-Positionen",
+       subtitle = "Blau = echte Placebos (Nullverteilung) · gelb = Lag-Fenster · rot = echter Knot",
+       x = "Knot-Position", y = "Slope-Änderung (pp/Q)", color = NULL,
+       caption = "Punktierte blaue Linie = Median der echten Placebos. Lag-Fenster & echter Knot auf voller Reihe geschätzt.") +
+  theme_minimal(base_size = 11) +
+  theme(axis.text.x = element_text(angle = 45, hjust = 1),
+        plot.title = element_text(face = "bold"),
+        panel.grid.minor = element_blank(),
+        legend.position = "bottom")
+```
+
+
+## 5.2 zeitgleiche Ereignisse (concurrent Treatment)
+```{r}
+library(tidyverse)
+library(sandwich)
+library(lmtest)
+library(modelsummary)
+
+knot_time <- 2022.5
+clean_end <- 2023.5   # Ende sauberes Fenster (Q3 2023) – vor Umweltbonus-Durchschlag/Vorzieheffekt
+quartal_label <- function(x){ j<-floor(x); q<-round((x-j)*4)+1; paste0(j," Q",q) }
+
+# ============================================================================
+# 1. Privaten Sektor bundesweit aggregieren (enge Definition, BEV+FCEV)
+# ============================================================================
+kba_its_bund_priv <- kba_daten_pkw %>%
+  filter(sektor == "Privat", fahrzeugklasse_gruppe == "Pkw") %>%
+  mutate(jahr=year(monat_jahr), q=quarter(monat_jahr), quartal=jahr+(q-1)/4) %>%
+  group_by(quartal) %>%
+  summarise(n_sauber=sum(anzahl[Sauber_im_Sinne_CVD=="Sauber"],na.rm=TRUE),
+            n_gesamt=sum(anzahl,na.rm=TRUE), .groups="drop") %>%
+  mutate(share_clean_pct = n_sauber/n_gesamt*100) %>%
+  arrange(quartal)
+
+# ============================================================================
+# 2. ITS-Helfer (Wagner-Param.) + vier Modelle
+# ============================================================================
+fit_its <- function(d, max_q = Inf) {
+  d2 <- d %>% filter(quartal <= max_q) %>% arrange(quartal) %>%
+    mutate(time=row_number(),
+           post=if_else(quartal>=knot_time,1L,0L),
+           trend=cumsum(post))
+  m <- lm(share_clean_pct ~ time+post+trend, data=d2)
+  V <- NeweyWest(m, lag=4, prewhite=FALSE, adjust=TRUE)
+  list(model=m, vcov=V, data=d2)
+}
+
+f_pub_clean  <- fit_its(kba_its_bund_pkw,  clean_end)   # Treatment, sauberes Fenster
+f_priv_clean <- fit_its(kba_its_bund_priv, clean_end)   # Placebo,   sauberes Fenster  <-- DER TEST
+f_pub_full   <- fit_its(kba_its_bund_pkw)               # Treatment, voll (Referenz)
+f_priv_full  <- fit_its(kba_its_bund_priv)              # Placebo,   voll (kontaminiert)
+
+# ============================================================================
+# 3. Vergleichstabelle
+# ============================================================================
+models <- list("Öffentl. (sauber)" = f_pub_clean$model,
+               "Privat (sauber)"    = f_priv_clean$model,
+               "Öffentl. (voll)"    = f_pub_full$model,
+               "Privat (voll)"      = f_priv_full$model)
+vcovs  <- list(f_pub_clean$vcov, f_priv_clean$vcov, f_pub_full$vcov, f_priv_full$vcov)
+
+modelsummary(
+  models, vcov = vcovs,
+  coef_rename = c("time"="Pre-Slope (time)", "post"="Level-Sprung (post)",
+                  "trend"="Slope-Änderung (trend)", "(Intercept)"="Konstante"),
+  gof_map = c("nobs","r.squared"),
+  stars = c('*'=.05,'**'=.01,'***'=.001),
+  title = "Placebo-Test: Slope-Änderung öffentlich vs. privat (HAC, lag=4)",
+  notes = c("Sauberes Fenster: Pre bis Q3 2023 (vor Umweltbonus-Durchschlag).",
+            "Entscheidend: 'Slope-Änderung (trend)' Spalte 1 (öffentl.) vs. Spalte 2 (privat)."))
+```
+
+```{r}
+library(tidyverse)
+
+# Anpassungen (sauberes Fenster) beider Sektoren in einem Datensatz
+overlay_fit <- bind_rows(
+  f_pub_clean$data  %>% mutate(fitted = predict(f_pub_clean$model),  Sektor = "Öffentlich (Treatment)"),
+  f_priv_clean$data %>% mutate(fitted = predict(f_priv_clean$model), Sektor = "Privat (Placebo)")
+)
+
+# Rohpunkte beider Sektoren (volle Reihe, zur Einordnung)
+overlay_points <- bind_rows(
+  kba_its_bund_pkw  %>% mutate(Sektor = "Öffentlich (Treatment)"),
+  kba_its_bund_priv %>% mutate(Sektor = "Privat (Placebo)")
+)
+
+quartal_label <- function(x){ j<-floor(x); q<-round((x-j)*4)+1; paste0(j," Q",q) }
+
+ggplot() +
+  # außerhalb des sauberen Fensters (Umweltbonus-Schock-Zone)
+  annotate("rect", xmin = clean_end + 0.125, xmax = Inf,
+           ymin = -Inf, ymax = Inf, fill = "grey85", alpha = 0.5) +
+
+  # Rohpunkte (transparent, zur Orientierung)
+  geom_point(data = overlay_points,
+             aes(quartal, share_clean_pct, color = Sektor),
+             size = 1.5, alpha = 0.35) +
+
+  # Segmentierte Anpassungen – Pre
+  geom_line(data = filter(overlay_fit, post == 0),
+            aes(quartal, fitted, color = Sektor), linewidth = 1.1) +
+  # Segmentierte Anpassungen – Post
+  geom_line(data = filter(overlay_fit, post == 1),
+            aes(quartal, fitted, color = Sektor), linewidth = 1.1, linetype = "solid") +
+
+  # Marker
+  geom_vline(xintercept = knot_time, linetype = "dashed", color = "#0072B2", linewidth = 0.7) +
+  geom_vline(xintercept = clean_end + 0.125, linetype = "dotted", color = "grey40") +
+
+  annotate("text", x = knot_time, y = Inf, label = "Knot (Q3 2022)",
+           hjust = -0.05, vjust = 1.5, size = 3, color = "#0072B2") +
+  annotate("text", x = clean_end + 0.125, y = Inf, label = "Ende sauberes\nFenster (Q3 2023)",
+           hjust = -0.05, vjust = 1.3, size = 2.8, color = "grey40", lineheight = 0.9) +
+
+  scale_color_manual(values = c("Öffentlich (Treatment)" = "#000000",
+                                "Privat (Placebo)"        = "#CC79A7")) +
+  scale_x_continuous(breaks = seq(2017, 2025, 1)) +
+  scale_y_continuous(labels = function(x) paste0(x, " %")) +
+  labs(title = "Placebo-Vergleich: öffentlich vs. privat im selben Fenster",
+       subtitle = paste0("Linien = segmentierte Anpassung (Pre+Post) auf sauberem Fenster · ",
+                         "entscheidend: Knick-Stärke am Knot je Sektor"),
+       x = "Jahr", y = "Anteil sauber (BEV + FCEV)",
+       color = NULL,
+       caption = "Grau: außerhalb Vergleichsfenster (privat: Umweltbonus-Schock ab ~2024)") +
+  theme_minimal(base_size = 11) +
+  theme(plot.title = element_text(face = "bold"),
+        panel.grid.minor = element_blank(),
+        legend.position = "bottom")
+```
+```{r}
+library(tidyverse)
+
+# Welche Haltergruppen-/Wirtschaftszweig-Codes gibt es im nicht-öffentlichen Sektor,
+# und wie groß sind ihre BEV-Stückzahlen?
+kba_daten_pkw %>%
+  filter(sektor == "Privat", fahrzeugklasse_gruppe == "Pkw") %>%
+  group_by(code_zur_haltergruppe, Haltergruppe_detailliert) %>%
+  summarise(
+    n_gesamt = sum(anzahl, na.rm = TRUE),
+    n_sauber = sum(anzahl[Sauber_im_Sinne_CVD == "Sauber"], na.rm = TRUE),
+    .groups = "drop"
+  ) %>%
+  mutate(anteil_sauber = n_sauber / n_gesamt * 100) %>%
+  arrange(desc(n_gesamt)) %>%
+  print(n = 40)
+```
+
+```{r}
+library(tidyverse)
+library(sandwich)
+library(lmtest)
+
+knot_time     <- 2022.5
+clean_end_888 <- 2024.0    # verlängertes Fenster: bis Q1 2024 (Dez-2023-Stopp + Lag)
+quartal_label <- function(x){ j<-floor(x); q<-round((x-j)*4)+1; paste0(j," Q",q) }
+
+# ============================================================================
+# 1. Nichtselbständige (888) bundesweit aggregieren (enge Definition)
+# ============================================================================
+kba_its_bund_888 <- kba_daten_pkw %>%
+  filter(halter_harmonisiert == "888", fahrzeugklasse_gruppe == "Pkw") %>%
+  mutate(jahr=year(monat_jahr), q=quarter(monat_jahr), quartal=jahr+(q-1)/4) %>%
+  group_by(quartal) %>%
+  summarise(n_sauber=sum(anzahl[Sauber_im_Sinne_CVD=="Sauber"],na.rm=TRUE),
+            n_gesamt=sum(anzahl,na.rm=TRUE), .groups="drop") %>%
+  mutate(share_clean_pct = n_sauber/n_gesamt*100) %>%
+  arrange(quartal)
+
+# Kurzer Sanity-Check: wie groß ist 888 überhaupt?
+cat("=== 888-Stückzahlen (Spannweite n_gesamt je Quartal) ===\n")
+print(summary(kba_its_bund_888$n_gesamt))
+
+# ============================================================================
+# 2. ITS-Helfer (Anpassung NUR auf Fenster bis max_q)
+# ============================================================================
+fit_its <- function(d, max_q) {
+  d2 <- d %>% filter(quartal <= max_q) %>% arrange(quartal) %>%
+    mutate(time=row_number(), post=if_else(quartal>=knot_time,1L,0L), trend=cumsum(post))
+  m <- lm(share_clean_pct ~ time+post+trend, data=d2)
+  V <- NeweyWest(m, lag=4, prewhite=FALSE, adjust=TRUE)
+  list(model=m, vcov=V, data=d2, ct=coeftest(m, vcov.=V))
+}
+
+f_pub <- fit_its(kba_its_bund_pkw,  clean_end_888)   # öffentlich (Treatment)
+f_888 <- fit_its(kba_its_bund_888,  clean_end_888)   # nichtselbständig (Placebo)
+
+cat("\n=== Slope-Änderung öffentlich vs. 888 (Fenster bis ", quartal_label(clean_end_888), ") ===\n", sep="")
+cat("Öffentlich trend:", round(f_pub$ct["trend","Estimate"],3),
+    " (p=", round(f_pub$ct["trend","Pr(>|t|)"],3), ")\n", sep="")
+cat("888 (nichtsel.) trend:", round(f_888$ct["trend","Estimate"],3),
+    " (p=", round(f_888$ct["trend","Pr(>|t|)"],3), ")\n", sep="")
+
+# ============================================================================
+# 3. PLOT (Overlay, gleiche Optik wie Anhang)
+# ============================================================================
+overlay_fit <- bind_rows(
+  f_pub$data %>% mutate(fitted=predict(f_pub$model), Sektor="Öffentlich (Treatment)"),
+  f_888$data %>% mutate(fitted=predict(f_888$model), Sektor="Nichtselbständig 888 (Placebo)")
+)
+overlay_points <- bind_rows(
+  kba_its_bund_pkw %>% mutate(Sektor="Öffentlich (Treatment)"),
+  kba_its_bund_888 %>% mutate(Sektor="Nichtselbständig 888 (Placebo)")
+)
+
+ggplot() +
+  annotate("rect", xmin=clean_end_888+0.125, xmax=Inf, ymin=-Inf, ymax=Inf,
+           fill="grey85", alpha=0.5) +
+  geom_point(data=overlay_points, aes(quartal, share_clean_pct, color=Sektor),
+             size=1.5, alpha=0.35) +
+  geom_line(data=filter(overlay_fit, post==0), aes(quartal, fitted, color=Sektor), linewidth=1.1) +
+  geom_line(data=filter(overlay_fit, post==1), aes(quartal, fitted, color=Sektor), linewidth=1.1) +
+  geom_vline(xintercept=knot_time, linetype="dashed", color="#0072B2", linewidth=0.7) +
+  geom_vline(xintercept=clean_end_888+0.125, linetype="dotted", color="grey40") +
+  annotate("text", x=knot_time, y=Inf, label="Knot (Q3 2022)",
+           hjust=-0.05, vjust=1.5, size=3, color="#0072B2") +
+  annotate("text", x=clean_end_888+0.125, y=Inf, label="Ende Fenster\n(Q1 2024)",
+           hjust=-0.05, vjust=1.3, size=2.8, color="grey40", lineheight=0.9) +
+  scale_color_manual(values=c("Öffentlich (Treatment)"="#000000",
+                              "Nichtselbständig 888 (Placebo)"="#CC79A7")) +
+  scale_x_continuous(breaks=seq(2017,2025,1)) +
+  scale_y_continuous(labels=function(x) paste0(x," %")) +
+  labs(title="Placebo-Vergleich: öffentlich vs. nichtselbständig (888), verlängertes Fenster",
+       subtitle="888 war bis Dez 2023 voll umweltbonus-berechtigt → konservative Kontrolle ('trotz Förderung')",
+       x="Jahr", y="Anteil sauber (BEV + FCEV)", color=NULL,
+       caption="Grau: außerhalb Vergleichsfenster (888: Umweltbonus-Einbruch nach Q1 2024)") +
+  theme_minimal(base_size=11) +
+  theme(plot.title=element_text(face="bold"), panel.grid.minor=element_blank(),
+        legend.position="bottom")
+```
+```{r}
+library(tidyverse)
+library(sandwich)
+library(lmtest)
+library(modelsummary)
+
+knot_time <- 2022.5
+clean_end <- 2023.5    # sauberes Fenster: bis Q3 2023 (vor Umweltbonus-Schock)
+quartal_label <- function(x){ j<-floor(x); q<-round((x-j)*4)+1; paste0(j," Q",q) }
+
+# ============================================================================
+# 1. Gepoolter Datensatz: öffentlich (treat=1) + privat (treat=0), sauberes Fenster
+# ============================================================================
+mk_panel <- function(d, treat) {
+  d %>% filter(quartal <= clean_end) %>% arrange(quartal) %>%
+    mutate(time  = row_number(),
+           post  = if_else(quartal >= knot_time, 1L, 0L),
+           trend = cumsum(post),
+           treat = treat)
+}
+
+cits_data <- bind_rows(
+  mk_panel(kba_its_bund_pkw,  1L),   # öffentlich (Treatment)
+  mk_panel(kba_its_bund_priv, 0L)    # privat (Kontrolle)
+)
+
+# ============================================================================
+# 2. CITS-Modell mit voller Interaktion
+#    share = b0 + b1 time + b2 post + b3 trend
+#          + b4 treat + b5 treat:time + b6 treat:post + b7 treat:trend + e
+#
+#   b3      = Slope-Änderung KONTROLLE (privat)
+#   b7      = ZUSÄTZLICHE Slope-Änderung Treatment (öffentlich) -> DER DiD-EFFEKT
+#   b3 + b7 = Slope-Änderung Treatment (öffentlich) gesamt
+# ============================================================================
+mod_cits <- lm(share_clean_pct ~ time + post + trend +
+                 treat + treat:time + treat:post + treat:trend,
+               data = cits_data)
+
+# HAC-Fehler (gepoolt; clustert nicht nach Sektor, aber 2 Cluster wären ohnehin zu wenig)
+V_cits  <- NeweyWest(mod_cits, lag = 4, prewhite = FALSE, adjust = TRUE)
+ct_cits <- coeftest(mod_cits, vcov. = V_cits)
+
+cat("=== CITS-KOEFFIZIENTEN (Newey-West HAC, lag=4) ===\n")
+print(ct_cits)
+
+# ============================================================================
+# 3. Die entscheidenden abgeleiteten Größen
+# ============================================================================
+b <- coef(mod_cits)
+cat("\n--- INTERPRETATION ---\n")
+cat(sprintf("Slope-Änderung KONTROLLE (privat):        %+.3f pp/Q  (trend)\n", b["trend"]))
+cat(sprintf("Slope-Änderung TREATMENT (öffentlich):    %+.3f pp/Q  (trend + treat:trend)\n",
+            b["trend"] + b["treat:trend"]))
+cat(sprintf("DiD-EFFEKT (Differenz, gesetzesspezif.):  %+.3f pp/Q  (treat:trend)\n",
+            b["treat:trend"]))
+cat(sprintf("   -> HAC-SE: %.3f, p-Wert: %.3f\n",
+            ct_cits["treat:trend","Std. Error"], ct_cits["treat:trend","Pr(>|t|)"]))
+
+# 95%-CI für den DiD-Effekt
+did_est <- b["treat:trend"]
+did_se  <- ct_cits["treat:trend","Std. Error"]
+cat(sprintf("   -> 95%%-KI: [%.3f, %.3f]\n", did_est-1.96*did_se, did_est+1.96*did_se))
+```
+```{r}
+library(tidyverse)
+
+knot_time <- 2022.5
+quartal_label <- function(x){ j<-floor(x); q<-round((x-j)*4)+1; paste0(j," Q",q) }
+
+its_data <- kba_its_bund_pkw %>%
+  arrange(quartal) %>%
+  mutate(time  = row_number(),
+         post  = if_else(quartal >= knot_time, 1L, 0L),
+         trend = cumsum(post))
+
+mod_its <- lm(share_clean_pct ~ time + post + trend, data = its_data)
+b <- coef(mod_its)
+
+# SCHRITT 1 + 2: Anteile und Fahrzeuge je Quartal
+fahrzeug_rechnung <- its_data %>%
+  mutate(
+    share_beobachtet = b["(Intercept)"] + b["time"]*time + b["post"]*post + b["trend"]*trend,
+    share_kontrafakt = b["(Intercept)"] + b["time"]*time,
+    effekt_pp = if_else(post == 1, share_beobachtet - share_kontrafakt, 0),
+    zusaetzliche_fahrzeuge = (effekt_pp / 100) * n_gesamt,
+    quartal_lbl = quartal_label(quartal)          # <- statt quartal_str
+  )
+
+# SCHRITT 3: Post-Quartale anzeigen + aufsummieren
+post_tab <- fahrzeug_rechnung %>%
+  filter(post == 1) %>%
+  select(quartal_lbl, n_gesamt, share_kontrafakt, share_beobachtet,
+         effekt_pp, zusaetzliche_fahrzeuge)
+
+cat("=== EFFEKT JE POST-QUARTAL ===\n")
+print(as.data.frame(post_tab), digits = 4)
+
+gesamt_fahrzeuge        <- sum(post_tab$zusaetzliche_fahrzeuge)
+gesamt_zulassungen_post <- sum(post_tab$n_gesamt)
+
+cat(sprintf("\n=== GESAMTERGEBNIS (Post-Periode Q3 2022 – Q4 2025) ===\n"))
+cat(sprintf("Öffentliche Pkw-Zulassungen gesamt:        %s\n",
+            format(round(gesamt_zulassungen_post), big.mark=".", decimal.mark=",")))
+cat(sprintf("Davon dem Gesetz zugeschriebene Fahrzeuge: %s\n",
+            format(round(gesamt_fahrzeuge), big.mark=".", decimal.mark=",")))
+cat(sprintf("Anteil an allen öffentl. Pkw-Zulassungen der Post-Periode: %.1f%%\n",
+            gesamt_fahrzeuge/gesamt_zulassungen_post*100))
+```
+
+```{r}
+library(tidyverse)
+
+knot_time <- 2022.5
+quartal_label <- function(x){ j<-floor(x); q<-round((x-j)*4)+1; paste0(j," Q",q) }
+
+# Daten für den Plot vorbereiten (Anteile beobachtet vs. kontrafaktisch)
+plot_dat <- fahrzeug_rechnung %>%
+  mutate(
+    # Im Pre-Bereich fallen beide Linien zusammen; Fläche nur Post
+    cf_band  = if_else(post == 1, share_kontrafakt, share_beobachtet)
+  )
+
+ggplot(plot_dat, aes(x = quartal)) +
+  # FLÄCHE zwischen Kontrafaktual und Beobachtung (nur Post)
+  geom_ribbon(data = filter(plot_dat, post == 1),
+              aes(ymin = share_kontrafakt, ymax = share_beobachtet),
+              fill = "#009E73", alpha = 0.25) +
+
+  # Rohpunkte
+  geom_point(aes(y = share_clean_pct), color = "grey30", size = 1.8) +
+
+  # Beobachteter (modellierter) Trend – durchgezogen
+  geom_line(data = filter(plot_dat, post == 0), aes(y = share_beobachtet),
+            color = "#0072B2", linewidth = 1.1) +
+  geom_line(data = filter(plot_dat, post == 1), aes(y = share_beobachtet),
+            color = "#0072B2", linewidth = 1.1) +
+
+  # Kontrafaktual – gestrichelt, in die Post-Periode verlängert
+  geom_line(data = filter(plot_dat, post == 1), aes(y = share_kontrafakt),
+            color = "#D55E00", linewidth = 1, linetype = "dashed") +
+
+  geom_vline(xintercept = knot_time, linetype = "dashed", color = "#0072B2", linewidth = 0.7) +
+  annotate("text", x = knot_time, y = Inf, label = "Knot (Q3 2022)",
+           hjust = -0.05, vjust = 1.5, size = 3, color = "#0072B2") +
+
+  # Beschriftung der Fläche
+  annotate("text", x = 2024.3, y = 18,
+           label = sprintf("Dem Gesetz zugeschrieben\n(naive Obergrenze):\n%s Fahrzeuge",
+                           format(round(gesamt_fahrzeuge), big.mark=".", decimal.mark=",")),
+           color = "#007a5a", size = 3.3, hjust = 0.5, lineheight = 0.95, fontface = "bold") +
+
+  scale_x_continuous(breaks = sort(unique(plot_dat$quartal)), labels = quartal_label) +
+  scale_y_continuous(labels = function(x) paste0(x, " %")) +
+  labs(title = "Dem Gesetz zugeschriebener Effekt: Fläche zwischen beobachtetem und kontrafaktischem Trend",
+       subtitle = "Blau = beobachteter Anteil · orange gestrichelt = Pre-Trend-Extrapolation (Kontrafaktual) · grün = Differenz",
+       x = "Quartal", y = "Anteil sauber (BEV + FCEV)",
+       caption = "Naive ITS-Spezifikation – als Obergrenze zu lesen.") +
+  theme_minimal(base_size = 11) +
+  theme(axis.text.x = element_text(angle = 45, hjust = 1),
+        plot.title = element_text(face = "bold", size = 11),
+        panel.grid.minor = element_blank())
+```
+
+
